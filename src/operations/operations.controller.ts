@@ -26,6 +26,7 @@ import { CurrentUserContext } from '../auth/current-user.decorator.js';
 import { RequirePermission } from '../auth/permissions.decorator.js';
 import { PermissionsGuard } from '../auth/permissions.guard.js';
 import { CloseOperatingDayDto } from './dto/close-operating-day.dto.js';
+import { ListOperatingDaysDto } from './dto/list-operating-days.dto.js';
 import { OpenWithPendingDayResponseDto } from './dto/open-with-pending-day-response.dto.js';
 import { OpenWithPendingDaysDto } from './dto/open-with-pending-days.dto.js';
 import { OperatingDayClosingPreviewDto } from './dto/operating-day-closing-preview.dto.js';
@@ -88,6 +89,13 @@ export class OperationsController {
   })
   openDay(@CurrentUserContext() actor: AuthenticatedRequestContext) {
     return this.days.openDay(actor);
+  }
+
+  @Get('days')
+  @RequirePermission('operations.read')
+  @ApiOperation({ summary: 'Lista jornadas por fecha y estado.' })
+  listOperatingDays(@Query() query: ListOperatingDaysDto) {
+    return this.days.listOperatingDays(query);
   }
 
   @Get('days/:id')

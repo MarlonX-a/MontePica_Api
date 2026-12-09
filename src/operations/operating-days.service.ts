@@ -14,6 +14,7 @@ import { ParticipationIdempotencyService } from '../common/idempotency/participa
 import { AuthorizationService } from '../common/identity/authorization.service.js';
 import { TransactionLocksService } from '../common/transactions/transaction-locks.service.js';
 import { type OpenWithPendingDaysDto } from './dto/open-with-pending-days.dto.js';
+import { type ListOperatingDaysDto } from './dto/list-operating-days.dto.js';
 import { ExceptionalDayOpening } from './entities/exceptional-day-opening.entity.js';
 import { OperatingDayClosure } from './entities/operating-day-closure.entity.js';
 import { OperatingDay } from './entities/operating-day.entity.js';
@@ -79,6 +80,21 @@ export class OperatingDaysService {
       businessDate,
       operatingDay: day,
       cashRegister: cashRows[0] ?? null,
+    };
+  }
+
+  async listOperatingDays(query: ListOperatingDaysDto) {
+    const builder = this.records.createQueryBuilder('day');
+    if (query.status) builder.where('day.estado = :status', { status: query.status });
+    const [days, total] = await builder
+      .orderBy('day.fecha_operativa', 'DESC')
+      .addOrderBy('day.id_jornada', 'DESC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit)
+      .getManyAndCount();
+    return {
+      items: days.map((day) => ({ id: day.id_jornada, businessDate: day.fecha_operativa, status: day.estado })),
+      total, page: query.page, limit: query.limit,
     };
   }
 

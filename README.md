@@ -139,6 +139,7 @@ Después de aplicar las migraciones, las cuentas con permisos pueden usar:
 - `GET /api/v1/admin/operations/settings`: configuración actual (`operations.read`).
 - `PATCH /api/v1/admin/operations/settings`: actualizar `timeZone`, `openingTime` o `closingTime` (`operations.manage`). Las horas usan `HH:mm` y la zona debe ser un identificador IANA, por ejemplo `America/Guayaquil`.
 - `GET /api/v1/admin/operations/current`: consultar la jornada y caja de la fecha operativa actual (`operations.read`).
+- `GET /api/v1/admin/operations/days`: listar jornadas por fecha, con `page`, `limit` y filtro opcional `status` (`operations.read`). Incluye jornadas sin caja; el detalle y cierre se consultan por separado.
 - `POST /api/v1/admin/operations/days/open`: abrir la jornada del día en la zona horaria configurada (`operations.open`). Solo se permite una jornada por fecha.
 - `POST /api/v1/admin/operations/cash/open`: abrir la caja de la jornada abierta con `{ "openingAmountCents": 5000 }` (`operations.open`). El fondo inicial se registra en centavos de USD; solo existe una caja por jornada en esta etapa.
 
