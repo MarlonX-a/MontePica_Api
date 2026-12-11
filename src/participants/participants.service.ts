@@ -20,6 +20,7 @@ import { OperationalContextService } from '../common/transactions/operational-co
 import { GuestSession } from '../guest-sessions/entities/guest-session.entity.js';
 import { hashAccessSecret } from '../guest-sessions/guest-sessions.service.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
+import { PushNotificationsService } from '../notifications/push-notifications.service.js';
 import { RedemptionReservationsService } from '../redemptions/redemption-reservations.service.js';
 import { Role } from '../roles/entities/role.entity.js';
 import { RestaurantTable } from '../tables/entities/restaurant-table.entity.js';
@@ -66,6 +67,7 @@ export class ParticipantsService {
     private readonly accountLifecycle: AccountLifecycleService,
     private readonly tableAccess: TableAccessService,
     private readonly visitsService: VisitsService,
+    private readonly notifications: PushNotificationsService,
   ) {}
 
   async authenticate(
@@ -176,6 +178,11 @@ export class ParticipantsService {
               openedVisit: table.openedVisit,
             },
           );
+          await this.notifications.tableNeedsAttention(m, {
+            participantId: p.id,
+            reason: 'joinRequest',
+            referenceId: p.id,
+          });
           return {
             resourceId: p.id,
             response: {

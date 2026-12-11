@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccountLifecycleModule } from '../accounts/account-lifecycle.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { AuditModule } from '../common/audit/audit.module.js';
+import { VisitAutoCloseModule } from '../floor/visit-auto-close.module.js';
 import { IdempotencyModule } from '../common/idempotency/idempotency.module.js';
 import { ClientIdentityModule } from '../common/identity/client-identity.module.js';
 import { IdentityModule } from '../common/identity/identity.module.js';
@@ -31,6 +32,7 @@ import { TransfersService } from './transfers.service.js';
     DeliveryLifecycleModule,
     IdentityModule,
     AccountLifecycleModule,
+    VisitAutoCloseModule,
     TypeOrmModule.forFeature([Payment]),
   ],
   controllers: [AdminTransfersController, ClientTransfersController],

@@ -6,6 +6,7 @@ import { AuditModule } from '../common/audit/audit.module.js';
 import { IdempotencyModule } from '../common/idempotency/idempotency.module.js';
 import { ClientIdentityModule } from '../common/identity/client-identity.module.js';
 import { TransactionsModule } from '../common/transactions/transactions.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { RedemptionReservationsModule } from '../redemptions/redemption-reservations.module.js';
 import { VisitsModule } from '../visits/visits.module.js';
 import { AdminParticipantsController } from './admin-participants.controller.js';
@@ -22,6 +23,7 @@ import { ParticipantsService } from './participants.service.js';
     AuditModule,
     TransactionsModule,
     AccountLifecycleModule,
+    NotificationsModule,
     VisitsModule,
     TypeOrmModule.forFeature([Participant]),
   ],

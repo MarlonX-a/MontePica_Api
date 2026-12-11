@@ -35,6 +35,9 @@ import { OperatingDayClosures1795000000000 } from '../src/database/migrations/17
 import { PasswordRecovery1795100000000 } from '../src/database/migrations/1795100000000-PasswordRecovery.js';
 import { DeliveryPush1795200000000 } from '../src/database/migrations/1795200000000-DeliveryPush.js';
 import { ClientOpenedVisits1795300000000 } from '../src/database/migrations/1795300000000-ClientOpenedVisits.js';
+import { BillRequests1795400000000 } from '../src/database/migrations/1795400000000-BillRequests.js';
+import { StaffOrders1795410000000 } from '../src/database/migrations/1795410000000-StaffOrders.js';
+import { PushNotifications1795420000000 } from '../src/database/migrations/1795420000000-PushNotifications.js';
 import { BusinessExpenses1795600000000 } from '../src/database/migrations/1795600000000-BusinessExpenses.js';
 import { DeliveryPushWorker } from '../src/delivery/delivery-push.worker.js';
 import { hashAccessSecret } from '../src/guest-sessions/guest-sessions.service.js';
@@ -116,6 +119,9 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           PasswordRecovery1795100000000,
           DeliveryPush1795200000000,
           ClientOpenedVisits1795300000000,
+          BillRequests1795400000000,
+          StaffOrders1795410000000,
+          PushNotifications1795420000000,
           BusinessExpenses1795600000000,
         ],
       });
