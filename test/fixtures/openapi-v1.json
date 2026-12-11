@@ -11327,6 +11327,11 @@
           ],
           "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
         },
+        "tableCode": {
+          "type": "string",
+          "example": "M05",
+          "description": "Código de la mesa de la visita."
+        },
         "requestedAt": {
           "format": "date-time",
           "type": "string"
@@ -11363,6 +11368,7 @@
         "status",
         "requestedQrVersion",
         "accessMethod",
+        "tableCode",
         "requestedAt",
         "approvedAt",
         "finishedAt",
@@ -14141,6 +14147,11 @@
           ],
           "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
         },
+        "tableCode": {
+          "type": "string",
+          "example": "M05",
+          "description": "Código de la mesa de la visita."
+        },
         "requestedAt": {
           "format": "date-time",
           "type": "string"
@@ -14171,9 +14182,6 @@
         "tableId": {
           "type": "string",
           "format": "uuid"
-        },
-        "tableCode": {
-          "type": "string"
         }
       },
       "required": [
@@ -14184,13 +14192,13 @@
         "status",
         "requestedQrVersion",
         "accessMethod",
+        "tableCode",
         "requestedAt",
         "approvedAt",
         "finishedAt",
         "rejectionReason",
         "account",
-        "tableId",
-        "tableCode"
+        "tableId"
       ]
     },
     "FinanceTopProductDto": {

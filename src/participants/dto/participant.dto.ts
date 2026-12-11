@@ -22,6 +22,8 @@ export class ParticipantDto {
       'manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa.',
   })
   accessMethod: 'qr' | 'manual';
+  @ApiProperty({ example: 'M05', description: 'Código de la mesa de la visita.' })
+  tableCode: string;
   @ApiProperty({ format: 'date-time' })
   requestedAt: Date;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })

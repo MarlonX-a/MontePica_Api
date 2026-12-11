@@ -1830,6 +1830,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .expect(200);
       expect(own.body.items).toHaveLength(1);
       expect(own.body.items[0].account.id).toBe(approved.body.account.id);
+      expect(own.body.items[0].tableCode).toBe(qr.tableCode);
       const visits = await request(http())
         .get(`/api/v1/admin/visits?tableId=${table.id}`)
         .set('Authorization', auth(tokens.worker))

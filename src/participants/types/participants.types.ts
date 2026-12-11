@@ -1,6 +1,6 @@
 export const participantColumns = `p."id_participante" AS id,p."id_visita" AS "visitId",p."id_cliente" AS "clientId",
  p."alias",p."estado" AS status,p."qr_version_aprobada" AS "requestedQrVersion",
- CASE WHEN p."qr_version_aprobada" IS NULL THEN 'manual' ELSE 'qr' END AS "accessMethod",p."solicitada_en" AS "requestedAt",
+ CASE WHEN p."qr_version_aprobada" IS NULL THEN 'manual' ELSE 'qr' END AS "accessMethod",(SELECT m."codigo" FROM "visita_mesa" vm JOIN "mesa" m ON m."id_mesa"=vm."id_mesa" WHERE vm."id_visita"=p."id_visita") AS "tableCode",p."solicitada_en" AS "requestedAt",
  p."aprobada_en" AS "approvedAt",p."finalizada_en" AS "finishedAt",p."motivo_rechazo" AS "rejectionReason",
  CASE WHEN c."id_cuenta" IS NULL THEN NULL ELSE json_build_object('id',c."id_cuenta",'status',c."estado",'modality',c."modalidad",'createdAt',c."creada_en",'closedAt',c."cerrada_en") END AS account`;
 
