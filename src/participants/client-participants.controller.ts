@@ -25,10 +25,11 @@ import {
   CurrentClient,
 } from '../common/identity/client-access.guard.js';
 import { EmptyParticipationBodyDto } from './dto/empty-participation-body.dto.js';
+import { JoinTableDto } from './dto/join-table.dto.js';
+import { JoinedTableDto } from './dto/joined-table.dto.js';
 import { ParticipantPageDto } from './dto/participant-page.dto.js';
 import { ParticipantQueryDto } from './dto/participant-query.dto.js';
 import { ParticipantDto } from './dto/participant.dto.js';
-import { RequestParticipationDto } from './dto/request-participation.dto.js';
 import { ParticipantsService } from './participants.service.js';
 
 const clientActor = (client: ClientIdentity) =>
@@ -56,19 +57,20 @@ const idempotencyHeader = () =>
 export class ClientParticipantsController {
   constructor(private readonly service: ParticipantsService) {}
 
-  @Post('visits/:id/participants')
+  @Post('table-access/join')
   @idempotencyHeader()
   @ApiOperation({
-    summary: 'Solicitar ingreso a una mesa con QR o de forma manual.',
+    summary: 'Solicitar ingreso a una mesa con su QR o eligiéndola sin QR.',
+    description:
+      'Envía exactamente uno de qrToken o tableId. Si la mesa está libre, la solicitud abre su visita; si está ocupada, se suma a la visita actual. La solicitud queda pendiente hasta que el personal confirme que la persona está en la mesa.',
   })
-  @ApiCreatedResponse({ type: ParticipantDto })
-  request(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: RequestParticipationDto,
+  @ApiCreatedResponse({ type: JoinedTableDto })
+  join(
+    @Body() dto: JoinTableDto,
     @CurrentClient() client: ClientIdentity,
     @Headers('idempotency-key') key?: string,
   ) {
-    return this.service.request(id, dto, client, key);
+    return this.service.join(dto, client, key);
   }
 
   @Get('me/participants')

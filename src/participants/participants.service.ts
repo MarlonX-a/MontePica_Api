@@ -1,5 +1,6 @@
 import { forEachSequential } from '../common/async/for-each-sequential.js';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -25,8 +26,10 @@ import { RestaurantTable } from '../tables/entities/restaurant-table.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { type VisitsQueryDto } from '../visits/dto/visits-query.dto.js';
 import { TableVisit } from '../visits/entities/table-visit.entity.js';
+import { TableAccessService } from '../visits/table-access.service.js';
+import { VisitsService } from '../visits/visits.service.js';
 import { type ParticipantQueryDto } from './dto/participant-query.dto.js';
-import { type RequestParticipationDto } from './dto/request-participation.dto.js';
+import { type JoinTableDto } from './dto/join-table.dto.js';
 import { Participant } from './entities/participant.entity.js';
 import {
   AssertAccountsEmptyFindParticipanteRow,
@@ -61,6 +64,8 @@ export class ParticipantsService {
     private readonly auditLog: AuditService,
     private readonly operationalContext: OperationalContextService,
     private readonly accountLifecycle: AccountLifecycleService,
+    private readonly tableAccess: TableAccessService,
+    private readonly visitsService: VisitsService,
   ) {}
 
   async authenticate(
@@ -95,42 +100,51 @@ export class ParticipantsService {
       : { userId: identity.userId };
   }
 
-  async request(
-    visitId: string,
-    dto: RequestParticipationDto,
-    actor: ClientIdentity,
-    key?: string,
-  ) {
-    const operation = `visits/${visitId.toLowerCase()}/participants`;
+  /**
+   * Requests access to a table by its permanent QR or, without QR, by table id. Opens the
+   * table visit when the table is free, so the client never handles visit ids up front.
+   */
+  async join(dto: JoinTableDto, actor: ClientIdentity, key?: string) {
+    if (!dto.tableId === !dto.qrToken)
+      throw new BadRequestException('Envía tableId o qrToken, pero no ambos.');
     // Without a QR there is no proof of presence: staff must confirm it before approving.
     const accessMethod = dto.qrToken ? 'qr' : 'manual';
+    const target = dto.qrToken
+      ? { qrToken: dto.qrToken }
+      : { tableId: dto.tableId! };
     return this.idempotency.run(
       this.actor(actor),
-      operation,
+      'table-access/join',
       key,
-      { alias: dto.alias, qrToken: dto.qrToken ?? null, accessMethod },
+      {
+        alias: dto.alias,
+        tableId: dto.tableId?.toLowerCase() ?? null,
+        qrTokenHash: dto.qrToken ? hashAccessSecret(dto.qrToken) : null,
+      },
       201,
       'participante',
       {
         authorize: (m) => this.authenticate(m, actor),
         action: async (m) => {
           const zone = await this.operationalContext.lockTableOperations(m);
-          const table = await this.operationalContext.lockActiveVisit(
-            m,
-            visitId,
-            zone,
-          );
-          if (
-            dto.qrToken &&
-            (!table.qrHash || table.qrHash !== hashAccessSecret(dto.qrToken))
-          )
-            throw new NotFoundException('QR vencido o inválido.');
-          const qrVersion = dto.qrToken ? table.qrVersion : null;
           await this.requestFindCliente(m, {
             clientId: actor.clientId,
           });
+          const active = await this.joinFindParticipanteActivo(m, {
+            clientId: actor.clientId,
+          });
+          if (active.length)
+            throw new ConflictException(
+              'Ya tienes una solicitud o participación activa en una mesa.',
+            );
+          const table = await this.tableAccess.lockJoinTarget(
+            m,
+            target,
+            zone,
+            this.actor(actor),
+          );
           const duplicate = await this.requestFindParticipante(m, {
-            visitId,
+            visitId: table.visitId,
             clientId: actor.clientId,
           });
           if (duplicate.length)
@@ -138,14 +152,14 @@ export class ParticipantsService {
               'Ya existe una participación en esta visita.',
             );
           const [p] = await this.requestInsertParticipante(m, {
-            visitId,
+            visitId: table.visitId,
             clientId: actor.clientId,
             guestSessionId: actor.guestSessionId ?? null,
             userId: actor.userId ?? null,
             alias: dto.alias,
-            qrVersion,
+            qrVersion: table.qrVersion,
           });
-          const response = await this.getParticipant(m, p.id);
+          const participant = await this.getParticipant(m, p.id);
           await this.auditLog.append(
             m,
             this.actor(actor),
@@ -153,14 +167,23 @@ export class ParticipantsService {
             p.id,
             'participant.requested',
             {
-              visitId,
+              visitId: table.visitId,
+              tableId: table.tableId,
               clientId: actor.clientId,
               alias: dto.alias,
-              qrVersion,
+              qrVersion: table.qrVersion,
               accessMethod,
+              openedVisit: table.openedVisit,
             },
           );
-          return { resourceId: p.id, response };
+          return {
+            resourceId: p.id,
+            response: {
+              ...participant,
+              tableId: table.tableId,
+              tableCode: table.tableCode,
+            },
+          };
         },
       },
     );
@@ -257,6 +280,13 @@ export class ParticipantsService {
               reason: reason ?? null,
             },
           );
+          if (mode === 'reject' || mode === 'leave')
+            await this.visitsService.releaseIfAbandoned(
+              m,
+              ref.visitId,
+              actor,
+              client ? null : (actor.userId ?? null),
+            );
           return { resourceId: id, response };
         },
       },
@@ -351,7 +381,6 @@ export class ParticipantsService {
     });
     if (visit.estado !== 'open')
       throw new ConflictException('La visita está cerrada.');
-    return ref;
   }
 
   async close(id: string, actor: TableActor, key?: string) {
@@ -366,7 +395,7 @@ export class ParticipantsService {
         authorize: async () => {},
         action: async (m) => {
           await this.operationalContext.lockTableOperations(m);
-          const ref = await this.lockVisit(m, id);
+          await this.lockVisit(m, id);
           const participants = await this.closeFindParticipante(m, {
             id,
           });
@@ -378,7 +407,6 @@ export class ParticipantsService {
             id,
             userId: actor.userId,
           });
-          await this.closeUpdateMesa(m, { id_mesa: ref.id_mesa });
           await this.auditLog.append(
             m,
             actor,
@@ -435,9 +463,6 @@ export class ParticipantsService {
         id: visit.id,
         userId: actor.userId,
       });
-      await this.closeUpdateMesa(manager, {
-        id_mesa: visit.tableId,
-      });
       cancelledParticipants += participants.filter(
         (participant) => participant.status === 'pending',
       ).length;
@@ -467,7 +492,7 @@ export class ParticipantsService {
     return manager
       .getRepository(TableVisit)
       .createQueryBuilder('v')
-      .select(['v.id_visita AS id', 'v.id_mesa AS "tableId"'])
+      .select('v.id_visita AS id')
       .where("v.id_jornada=:dayId AND v.estado='open'")
       .addOrderBy('v.id_mesa', 'ASC')
       .addOrderBy('v.id_visita', 'ASC')
@@ -561,6 +586,21 @@ export class ParticipantsService {
       .select('1 AS "1"')
       .where('"id_visita"=:visitId AND "id_cliente"=:clientId')
       .setParameters({ visitId: input.visitId, clientId: input.clientId })
+      .getRawMany<RequestFindParticipanteRow>();
+  }
+
+  private joinFindParticipanteActivo(
+    manager: EntityManager,
+    input: { clientId: string },
+  ): Promise<RequestFindParticipanteRow[]> {
+    return manager
+      .getRepository(Participant)
+      .createQueryBuilder('participante')
+      .select('1 AS "1"')
+      .where(
+        '"id_cliente"=:clientId AND "estado" IN (\'pending\',\'approved\')',
+      )
+      .setParameters({ clientId: input.clientId })
       .getRawMany<RequestFindParticipanteRow>();
   }
 
@@ -864,20 +904,6 @@ export class ParticipantsService {
       .execute()
       .then((result) => result.raw);
     return rows;
-  }
-
-  private async closeUpdateMesa(
-    manager: EntityManager,
-    input: { id_mesa: string },
-  ): Promise<void> {
-    await manager
-      .getRepository(RestaurantTable)
-      .createQueryBuilder()
-      .update(RestaurantTable)
-      .set({ qr_hash: null })
-      .where('"id_mesa"=:id_mesa')
-      .setParameters({ id_mesa: input.id_mesa })
-      .execute();
   }
 
   private assertAccountsEmptyFindParticipante(

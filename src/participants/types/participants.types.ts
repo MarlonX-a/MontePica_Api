@@ -145,7 +145,6 @@ export interface CloseUpdateVisitaMesaRow {
 
 export interface CloseOperatingDayFindVisitaMesaRow {
   id: string;
-  tableId: string;
 }
 
 export interface AssertAccountsEmptyFindParticipanteRow {

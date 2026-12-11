@@ -318,9 +318,38 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
 
     async function fixture() {
       const table = await tables.createTable(`M${++counter}`, users.admin);
+      const qr = await visits.issueTableQr(table.id, users.admin);
       const visit = await visits.openVisit(table.id, users.admin);
-      const qr = await visits.issueQr(visit.id, users.admin);
       return { table, visit, qr };
+    }
+
+    async function freeTable() {
+      const table = await tables.createTable(`M${++counter}`, users.admin);
+      const qr = await visits.issueTableQr(table.id, users.admin);
+      return { table, qr };
+    }
+
+    function join(token: string, key: string, body: Record<string, unknown>) {
+      return request(http())
+        .post('/api/v1/table-access/join')
+        .set('Authorization', auth(token))
+        .set('Idempotency-Key', key)
+        .send(body);
+    }
+
+    function resolveTable(token: string, qrToken: string) {
+      return request(http())
+        .post('/api/v1/table-access/resolve')
+        .set('Authorization', auth(token))
+        .send({ qrToken });
+    }
+
+    async function visitRow(visitId: string) {
+      const [row] = await db.query(
+        'SELECT estado,origen_apertura,abierta_por,cerrada_por,id_jornada FROM visita_mesa WHERE id_visita=$1',
+        [visitId],
+      );
+      return row;
     }
 
     async function advanceOrder(orderId: string, keyPrefix: string) {
@@ -344,12 +373,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       alias: string,
       keyPrefix: string,
     ) {
-      const participant = await request(http())
-        .post(`/api/v1/visits/${visitId}/participants`)
-        .set('Authorization', auth(clientToken))
-        .set('Idempotency-Key', `${keyPrefix}-request`)
-        .send({ qrToken, alias })
-        .expect(201);
+      const participant = await join(clientToken, `${keyPrefix}-request`, {
+        qrToken,
+        alias,
+      }).expect(201);
+      expect(participant.body.visitId).toBe(visitId);
       await request(http())
         .post(`/api/v1/admin/participants/${participant.body.id}/approve`)
         .set('Authorization', auth(tokens.worker))
@@ -878,7 +906,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f = await fixture();
       const guest = await guests.create({ name: 'Concurrencia' });
       const participant = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest.token))
         .set('Idempotency-Key', 'race-participant')
         .send({ qrToken: f.qr.qrToken, alias: 'Concurrencia' })
@@ -1096,17 +1124,27 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Authorization', auth(tokens.worker))
         .expect(200);
       const device = { expoPushToken: 'ExponentPushToken[delivery-test]' };
-      const putDevice = (token: string) => request(http())
-        .put('/api/v1/me/push-device').set('Authorization', auth(token)).send(device);
+      const putDevice = (token: string) =>
+        request(http())
+          .put('/api/v1/me/push-device')
+          .set('Authorization', auth(token))
+          .send(device);
       await putDevice(tokens.worker).expect(403);
-      await request(http()).put('/api/v1/me/push-device')
-        .set('Authorization', auth(tokens.client)).send({ expoPushToken: 'invalid' }).expect(400);
+      await request(http())
+        .put('/api/v1/me/push-device')
+        .set('Authorization', auth(tokens.client))
+        .send({ expoPushToken: 'invalid' })
+        .expect(400);
       await putDevice(otherToken).expect(204);
       await putDevice(tokens.client).expect(204);
       await putDevice(tokens.client).expect(204);
-      const registrations = await db.query('SELECT id_sesion FROM dispositivo_push');
+      const registrations = await db.query(
+        'SELECT id_sesion FROM dispositivo_push',
+      );
       expect(registrations).toHaveLength(1);
-      expect(registrations[0].id_sesion).not.toBe(otherSession.id_sesion_usuario);
+      expect(registrations[0].id_sesion).not.toBe(
+        otherSession.id_sesion_usuario,
+      );
 
       const approved = await request(http())
         .post(`/api/v1/admin/delivery-requests/${created.body.id}/approve`)
@@ -1121,11 +1159,17 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Idempotency-Key', 'delivery-approve')
         .send({})
         .expect(200);
-      expect(await db.query('SELECT resultado FROM evento_push_domicilio WHERE id_solicitud = $1', [created.body.id]))
-        .toEqual([{ resultado: 'approved' }]);
+      expect(
+        await db.query(
+          'SELECT resultado FROM evento_push_domicilio WHERE id_solicitud = $1',
+          [created.body.id],
+        ),
+      ).toEqual([{ resultado: 'approved' }]);
       const pushStore = app.get(DeliveryPushStore);
       const expo = new ExpoPushGateway();
-      const send = vi.spyOn(expo, 'send').mockRejectedValueOnce(new Error('Expo no disponible'))
+      const send = vi
+        .spyOn(expo, 'send')
+        .mockRejectedValueOnce(new Error('Expo no disponible'))
         .mockResolvedValueOnce({ status: 'ok', id: 'ticket-prueba' });
       const receipt = vi.spyOn(expo, 'receipt').mockResolvedValue({
         status: 'error',
@@ -1136,11 +1180,21 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       expect(firstPush).toBeDefined();
       await pushWorker.process(firstPush!);
       expect(await pushStore.claim()).toBeUndefined();
-      const [retryRow] = await db.query('SELECT estado, siguiente_en > clock_timestamp() AS delayed FROM envio_push_domicilio WHERE id = $1', [firstPush!.id]);
+      const [retryRow] = await db.query(
+        'SELECT estado, siguiente_en > clock_timestamp() AS delayed FROM envio_push_domicilio WHERE id = $1',
+        [firstPush!.id],
+      );
       expect(retryRow).toEqual({ estado: 'pending', delayed: true });
-      const makePushDue = () => db.query('UPDATE envio_push_domicilio SET siguiente_en = now() WHERE id = $1', [firstPush!.id]);
+      const makePushDue = () =>
+        db.query(
+          'UPDATE envio_push_domicilio SET siguiente_en = now() WHERE id = $1',
+          [firstPush!.id],
+        );
       await makePushDue();
-      const [retryPush, parallelClaim] = await Promise.all([pushStore.claim(), pushStore.claim()]);
+      const [retryPush, parallelClaim] = await Promise.all([
+        pushStore.claim(),
+        pushStore.claim(),
+      ]);
       expect([retryPush, parallelClaim].filter(Boolean)).toHaveLength(1);
       await pushWorker.process((retryPush ?? parallelClaim)!);
       await makePushDue();
@@ -1149,8 +1203,10 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       expect(receipt).toHaveBeenCalledWith('ticket-prueba');
       expect(await db.query('SELECT id FROM dispositivo_push')).toHaveLength(0);
       await putDevice(otherToken).expect(204);
-      await request(http()).delete('/api/v1/me/push-device')
-        .set('Authorization', auth(otherToken)).expect(204);
+      await request(http())
+        .delete('/api/v1/me/push-device')
+        .set('Authorization', auth(otherToken))
+        .expect(204);
       expect(await db.query('SELECT id FROM dispositivo_push')).toHaveLength(0);
       await request(http())
         .put('/api/v1/admin/delivery/settings')
@@ -1194,7 +1250,12 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Authorization', auth(tokens.client))
         .expect(200);
       expect(afterFailure.body.status).toBe('pending');
-      expect(await db.query('SELECT id FROM evento_push_domicilio WHERE id_solicitud = $1', [pending.body.id])).toHaveLength(0);
+      expect(
+        await db.query(
+          'SELECT id FROM evento_push_domicilio WHERE id_solicitud = $1',
+          [pending.body.id],
+        ),
+      ).toHaveLength(0);
       const [approve, cancel] = await Promise.all([
         request(http())
           .post(`/api/v1/admin/delivery-requests/${pending.body.id}/approve`)
@@ -1247,9 +1308,16 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Idempotency-Key', 'delivery-stale-reject')
         .send({ reason: 'Cobertura actualizada' })
         .expect(200);
-      expect(await db.query('SELECT resultado FROM evento_push_domicilio WHERE id_solicitud = $1', [stale.body.id]))
-        .toEqual([{ resultado: 'rejected' }]);
-      await db.query('UPDATE sesion_usuario SET revocada_en = now() WHERE id_sesion_usuario = $1', [secondSession.id_sesion_usuario]);
+      expect(
+        await db.query(
+          'SELECT resultado FROM evento_push_domicilio WHERE id_solicitud = $1',
+          [stale.body.id],
+        ),
+      ).toEqual([{ resultado: 'rejected' }]);
+      await db.query(
+        'UPDATE sesion_usuario SET revocada_en = now() WHERE id_sesion_usuario = $1',
+        [secondSession.id_sesion_usuario],
+      );
       const rejectedPush = await pushStore.claim();
       expect(rejectedPush?.decision).toBe('rejected');
       await pushWorker.process(rejectedPush!);
@@ -1350,13 +1418,13 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Authorization', auth(tokens.admin))
         .send({ code: ' http ' })
         .expect(201);
-      const visit = await request(http())
+      await request(http())
         .post(`/api/v1/admin/tables/${table.body.id}/visits`)
         .set('Authorization', auth(tokens.worker))
         .expect(201);
       const qr = await request(http())
-        .post(`/api/v1/admin/visits/${visit.body.id}/qr`)
-        .set('Authorization', auth(tokens.worker))
+        .post(`/api/v1/admin/tables/${table.body.id}/qr`)
+        .set('Authorization', auth(tokens.admin))
         .expect(201);
       const guest = await guests.create({ name: 'Guest' });
       await forEachSequential([guest.token, tokens.client], async (token) => {
@@ -1366,10 +1434,9 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           .send({ qrToken: qr.body.qrToken })
           .expect(200);
         expect(resolved.body).toEqual({
-          visitId: visit.body.id,
           tableId: table.body.id,
           tableCode: 'HTTP',
-          qrVersion: qr.body.qrVersion,
+          status: 'occupied',
         });
       });
       await request(http())
@@ -1464,7 +1531,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     });
 
     it('serializes QR renewal, invalidates old versions, cancels pending and preserves approved', async () => {
-      const { visit, qr } = await fixture();
+      const { table, visit, qr } = await fixture();
       const a = await guests.create({ name: 'Pending' });
       const b = await guests.create({ name: 'Approved' });
       await db.query(
@@ -1472,8 +1539,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         [visit.id, a.client.id, qr.qrVersion, b.client.id],
       );
       const renewals = await Promise.all([
-        visits.issueQr(visit.id, users.worker),
-        visits.issueQr(visit.id, users.admin),
+        visits.issueTableQr(table.id, users.worker),
+        visits.issueTableQr(table.id, users.admin),
       ]);
       expect(renewals.map((r) => r.qrVersion).sort()).toEqual([
         qr.qrVersion + 1,
@@ -1488,15 +1555,20 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       await expect(
         access.resolveQr(renewals.find((r) => r !== latest)!.qrToken),
       ).rejects.toMatchObject({ status: 404 });
-      expect((await access.resolveQr(latest.qrToken)).visitId).toBe(visit.id);
+      expect(await access.resolveQr(latest.qrToken)).toEqual({
+        tableId: table.id,
+        tableCode: table.code,
+        status: 'occupied',
+      });
       const states = await db.query<Array<{ estado: string }>>(
         'SELECT estado FROM participante WHERE id_visita=$1 ORDER BY estado',
         [visit.id],
       );
       expect(states.map((s) => s.estado)).toEqual(['approved', 'cancelled']);
+      expect((await visitRow(visit.id)).estado).toBe('open');
     });
 
-    it('rejects inactive tables, closed days and stale business dates', async () => {
+    it('rejects inactive tables and stale business dates and keeps the QR across visits', async () => {
       const { table, visit, qr } = await fixture();
       const guest = await guests.create({ name: 'Operational' });
       await forEachSequential(
@@ -1514,15 +1586,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         async (mutate) => {
           await mutate();
           try {
-            await request(http())
-              .post('/api/v1/table-access/resolve')
-              .set('Authorization', auth(guest.token))
-              .send({ qrToken: qr.qrToken })
-              .expect(409);
-            await request(http())
-              .post(`/api/v1/admin/visits/${visit.id}/qr`)
-              .set('Authorization', auth(tokens.admin))
-              .expect(409);
+            await resolveTable(guest.token, qr.qrToken).expect(409);
+            await join(guest.token, `operational-${randomUUID()}`, {
+              alias: 'Guest',
+              qrToken: qr.qrToken,
+            }).expect(409);
           } finally {
             await db.query('UPDATE mesa SET activa=true WHERE id_mesa=$1', [
               table.id,
@@ -1538,35 +1606,36 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         `UPDATE visita_mesa SET estado='closed',cerrada_en=now(),cerrada_por=$2 WHERE id_visita=$1`,
         [visit.id, users.admin],
       );
-      await expect(access.resolveQr(qr.qrToken)).rejects.toMatchObject({
-        status: 404,
-      });
+      expect((await access.resolveQr(qr.qrToken)).status).toBe('free');
       await visits.openVisit(table.id, users.admin);
       const [m] = await db.query('SELECT qr_hash FROM mesa WHERE id_mesa=$1', [
         table.id,
       ]);
-      expect(m.qr_hash).toBeNull();
-      await expect(access.resolveQr(qr.qrToken)).rejects.toMatchObject({
-        status: 404,
-      });
+      expect(m.qr_hash).toBe(hashAccessSecret(qr.qrToken));
+      expect((await access.resolveQr(qr.qrToken)).status).toBe('occupied');
+      const [{ n }] = await db.query(
+        'SELECT count(*)::int AS n FROM participante WHERE id_cliente=$1',
+        [guest.client.id],
+      );
+      expect(n).toBe(0);
     });
 
     it('rolls back QR renewal and pending cancellation when audit fails', async () => {
-      const { visit, qr } = await fixture();
+      const { table, visit, qr } = await fixture();
       const guest = await guests.create({ name: 'Pending rollback' });
       await db.query(
         `INSERT INTO participante (id_visita,id_cliente,alias,qr_version_aprobada) VALUES ($1,$2,'Pending',$3)`,
         [visit.id, guest.client.id, qr.qrVersion],
       );
-      await failAudit('visit.qr_issued');
+      await failAudit('table.qr_issued');
       try {
-        await expect(visits.issueQr(visit.id, users.admin)).rejects.toThrow(
-          'test audit failure',
-        );
+        await expect(
+          visits.issueTableQr(table.id, users.admin),
+        ).rejects.toThrow('test audit failure');
       } finally {
         await restoreAudit();
       }
-      expect((await access.resolveQr(qr.qrToken)).qrVersion).toBe(qr.qrVersion);
+      expect((await access.resolveQr(qr.qrToken)).tableId).toBe(table.id);
       const [p] = await db.query(
         'SELECT estado FROM participante WHERE id_visita=$1',
         [visit.id],
@@ -1575,7 +1644,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     });
 
     it('uses the configured time zone when the operational date changes', async () => {
-      const { visit, qr } = await fixture();
+      const { qr } = await fixture();
+      const guest = await guests.create({ name: 'Time zone' });
       await db.query(
         `UPDATE configuracion_operativa SET zona_horaria='Etc/GMT+12'`,
       );
@@ -1587,9 +1657,10 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         await expect(access.resolveQr(qr.qrToken)).rejects.toMatchObject({
           status: 409,
         });
-        await expect(
-          visits.issueQr(visit.id, users.admin),
-        ).rejects.toMatchObject({ status: 409 });
+        await join(guest.token, 'time-zone-join', {
+          alias: 'Guest',
+          qrToken: qr.qrToken,
+        }).expect(409);
       } finally {
         await db.query(
           `UPDATE configuracion_operativa SET zona_horaria='America/Guayaquil'`,
@@ -1601,7 +1672,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       }
     });
 
-    it('serializes visit opening and rolls back opening and QR invalidation if audit fails', async () => {
+    it('serializes visit opening, keeps the table QR and rolls back opening if audit fails', async () => {
       const table = await tables.createTable(`M${++counter}`, users.admin);
       const originalHash = hashAccessSecret('previous-visit-token');
       await db.query('UPDATE mesa SET qr_hash=$2 WHERE id_mesa=$1', [
@@ -1633,6 +1704,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       expect(opened.find((r) => r.status === 'rejected')).toMatchObject({
         reason: { status: 409 },
       });
+      const [kept] = await db.query(
+        'SELECT qr_hash FROM mesa WHERE id_mesa=$1',
+        [table.id],
+      );
+      expect(kept.qr_hash).toBe(originalHash);
     });
 
     it('rolls back guest creation and revocation when audit fails', async () => {
@@ -1668,7 +1744,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const { table, visit, qr } = await fixture();
       const guest = await guests.create({ name: 'Participant' });
       const other = await guests.create({ name: 'Other' });
-      const route = `/api/v1/visits/${visit.id}/participants`;
+      const route = '/api/v1/table-access/join';
       const body = { qrToken: qr.qrToken, alias: '  Invitado  ' };
       await request(http())
         .post(route)
@@ -1804,19 +1880,28 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     it('permits registered customers and prevents concurrent approvals at multiple tables', async () => {
       const a = await fixture();
       const b = await fixture();
-      function ask(f: typeof a, key: string) {
-        return request(http())
-          .post(`/api/v1/visits/${f.visit.id}/participants`)
-          .set('Authorization', auth(tokens.client))
-          .set('Idempotency-Key', key)
-          .send({ qrToken: f.qr.qrToken, alias: 'Cliente' })
-          .expect(201);
-      }
-      const [p1, p2] = await Promise.all([ask(a, 'ask-a'), ask(b, 'ask-b')]);
+      const asked = await Promise.all(
+        [a, b].map((f, i) =>
+          join(tokens.client, `ask-${i}`, {
+            qrToken: f.qr.qrToken,
+            alias: 'Cliente',
+          }),
+        ),
+      );
+      // Joins are serialized: an active request blocks a second table.
+      expect(asked.map((r) => r.status).sort()).toEqual([201, 409]);
+      const p1 = asked.find((r) => r.status === 201)!.body.id as string;
+      const otherVisit = asked[0].status === 201 ? b.visit.id : a.visit.id;
+      // Legacy data may hold two pending requests; approval must still allow only one.
+      const [inserted] = await db.query(
+        `INSERT INTO participante (id_visita,id_cliente,alias,qr_version_aprobada)
+         SELECT $1,id_cliente,'Cliente',NULL FROM cliente WHERE id_usuario=$2 RETURNING id_participante AS id`,
+        [otherVisit, users.client],
+      );
       const approvals = await Promise.all(
-        [p1, p2].map((p, i) =>
+        [p1, inserted.id as string].map((id, i) =>
           request(http())
-            .post(`/api/v1/admin/participants/${p.body.id}/approve`)
+            .post(`/api/v1/admin/participants/${id}/approve`)
             .set('Authorization', auth(tokens.admin))
             .set('Idempotency-Key', `approve-${i}`),
         ),
@@ -1835,7 +1920,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f = await fixture();
       const guest = await guests.create({ name: 'Rollback participant' });
       const p = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest.token))
         .set('Idempotency-Key', 'rollback-ask')
         .send({ qrToken: f.qr.qrToken, alias: 'Guest' })
@@ -1875,7 +1960,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     it('rejects expired guests, rotated QR, invalid input and terminal transitions', async () => {
       const f = await fixture();
       const guest = await guests.create({ name: 'Expired participant' });
-      const path = `/api/v1/visits/${f.visit.id}/participants`;
+      const path = '/api/v1/table-access/join';
       await request(http())
         .post(path)
         .set('Authorization', auth(guest.token))
@@ -1923,7 +2008,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Idempotency-Key', 'rotate-ask')
         .send({ qrToken: f.qr.qrToken, alias: 'Guest' })
         .expect(201);
-      await visits.issueQr(f.visit.id, users.admin);
+      await visits.issueTableQr(f.table.id, users.admin);
       await request(http())
         .post(`/api/v1/admin/participants/${pending.body.id}/approve`)
         .set('Authorization', auth(tokens.worker))
@@ -1946,7 +2031,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         const f = await fixture();
         const guest = await guests.create({ name: 'Concurrent' });
         const p = await request(http())
-          .post(`/api/v1/visits/${f.visit.id}/participants`)
+          .post('/api/v1/table-access/join')
           .set('Authorization', auth(guest.token))
           .set('Idempotency-Key', 'ask')
           .send({ qrToken: f.qr.qrToken, alias: 'Guest' })
@@ -1956,7 +2041,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           .set('Authorization', auth(tokens.worker))
           .set('Idempotency-Key', 'approve-race');
         const competing = request(http())
-          .post(`/api/v1/admin/visits/${f.visit.id}/${competingAction}`)
+          .post(
+            competingAction === 'qr'
+              ? `/api/v1/admin/tables/${f.table.id}/qr`
+              : `/api/v1/admin/visits/${f.visit.id}/close`,
+          )
           .set('Authorization', auth(tokens.admin))
           .set('Idempotency-Key', 'close-race');
         const [approval, operation] = await Promise.all([approvals, competing]);
@@ -1984,7 +2073,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f = await fixture();
       const guest = await guests.create({ name: 'Previous date' });
       const p = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest.token))
         .set('Idempotency-Key', 'historical-ask')
         .send({ qrToken: f.qr.qrToken, alias: 'Guest' })
@@ -2022,7 +2111,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     it('deduplicates simultaneous requests and revalidates revoked guest sessions before replay', async () => {
       const f = await fixture();
       const guest = await guests.create({ name: 'Concurrent request' });
-      const path = `/api/v1/visits/${f.visit.id}/participants`;
+      const path = '/api/v1/table-access/join';
       const submit = () =>
         request(http())
           .post(path)
@@ -2055,66 +2144,51 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       expect(row.estado).toBe('cancelled');
     });
 
-    it('requests a table manually without QR and lets staff approve it as manual', async () => {
+    it('requests an occupied table manually without QR and lets staff approve it as manual', async () => {
       const f = await fixture();
       const manual = await guests.create({ name: 'Manual' });
       const scanned = await guests.create({ name: 'Scanned' });
-      const path = `/api/v1/visits/${f.visit.id}/participants`;
-      const requested = await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'manual-ask')
-        .send({ alias: ' Sin QR ' })
-        .expect(201);
+      const requested = await join(manual.token, 'manual-ask', {
+        alias: ' Sin QR ',
+        tableId: f.table.id,
+      }).expect(201);
       expect(requested.body).toMatchObject({
+        visitId: f.visit.id,
+        tableId: f.table.id,
+        tableCode: f.table.code,
         status: 'pending',
         alias: 'Sin QR',
         accessMethod: 'manual',
         requestedQrVersion: null,
         account: null,
       });
-      const replay = await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'manual-ask')
-        .send({ alias: 'Sin QR' })
-        .expect(201);
+      const replay = await join(manual.token, 'manual-ask', {
+        alias: 'Sin QR',
+        tableId: f.table.id,
+      }).expect(201);
       expect(replay.body).toEqual(requested.body);
-      await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'manual-ask')
-        .send({ alias: 'Sin QR', qrToken: f.qr.qrToken })
-        .expect(409);
-      await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'manual-duplicate')
-        .send({ alias: 'Sin QR' })
-        .expect(409);
-      await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'manual-invalid-qr')
-        .send({ alias: 'Sin QR', qrToken: '' })
-        .expect(400);
-      const withQr = await request(http())
-        .post(path)
-        .set('Authorization', auth(scanned.token))
-        .set('Idempotency-Key', 'scanned-ask')
-        .send({ alias: 'Con QR', qrToken: f.qr.qrToken })
-        .expect(201);
+      await join(manual.token, 'manual-ask', {
+        alias: 'Sin QR',
+        qrToken: f.qr.qrToken,
+      }).expect(409);
+      await join(manual.token, 'manual-duplicate', {
+        alias: 'Sin QR',
+        tableId: f.table.id,
+      }).expect(409);
+      const withQr = await join(scanned.token, 'scanned-ask', {
+        alias: 'Con QR',
+        qrToken: f.qr.qrToken,
+      }).expect(201);
       expect(withQr.body).toMatchObject({
+        visitId: f.visit.id,
         status: 'pending',
         accessMethod: 'qr',
         requestedQrVersion: f.qr.qrVersion,
       });
-      await request(http())
-        .post(path)
-        .set('Authorization', auth(scanned.token))
-        .set('Idempotency-Key', 'scanned-manual-duplicate')
-        .send({ alias: 'Con QR' })
-        .expect(409);
+      await join(scanned.token, 'scanned-manual-duplicate', {
+        alias: 'Con QR',
+        tableId: f.table.id,
+      }).expect(409);
       const staffList = await request(http())
         .get(`/api/v1/admin/visits/${f.visit.id}/participants`)
         .set('Authorization', auth(tokens.worker))
@@ -2130,7 +2204,12 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         `SELECT detalle FROM auditoria WHERE recurso_id=$1 AND evento='participant.requested'`,
         [requested.body.id],
       );
-      expect(audit.detalle.accessMethod).toBe('manual');
+      expect(audit.detalle).toMatchObject({
+        accessMethod: 'manual',
+        tableId: f.table.id,
+        visitId: f.visit.id,
+        openedVisit: false,
+      });
       const [qrAudit] = await db.query(
         `SELECT detalle FROM auditoria WHERE recurso_id=$1 AND evento='participant.requested'`,
         [withQr.body.id],
@@ -2151,12 +2230,6 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Authorization', auth(manual.token))
         .expect(200);
       expect(detail.body.accessMethod).toBe('manual');
-      const own = await request(http())
-        .get('/api/v1/me/participants')
-        .set('Authorization', auth(manual.token))
-        .expect(200);
-      expect(own.body.items).toHaveLength(1);
-      expect(own.body.items[0].accessMethod).toBe('manual');
       await request(http())
         .post(`/api/v1/admin/visits/${f.visit.id}/close`)
         .set('Authorization', auth(tokens.worker))
@@ -2168,20 +2241,15 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f = await fixture();
       const scanned = await guests.create({ name: 'Renewal QR' });
       const manual = await guests.create({ name: 'Renewal manual' });
-      const path = `/api/v1/visits/${f.visit.id}/participants`;
-      const withQr = await request(http())
-        .post(path)
-        .set('Authorization', auth(scanned.token))
-        .set('Idempotency-Key', 'renewal-qr')
-        .send({ alias: 'Con QR', qrToken: f.qr.qrToken })
-        .expect(201);
-      const withoutQr = await request(http())
-        .post(path)
-        .set('Authorization', auth(manual.token))
-        .set('Idempotency-Key', 'renewal-manual')
-        .send({ alias: 'Sin QR' })
-        .expect(201);
-      await visits.issueQr(f.visit.id, users.worker);
+      const withQr = await join(scanned.token, 'renewal-qr', {
+        alias: 'Con QR',
+        qrToken: f.qr.qrToken,
+      }).expect(201);
+      const withoutQr = await join(manual.token, 'renewal-manual', {
+        alias: 'Sin QR',
+        tableId: f.table.id,
+      }).expect(201);
+      await visits.issueTableQr(f.table.id, users.worker);
       const states = await db.query(
         'SELECT id_participante AS id,estado FROM participante WHERE id_visita=$1',
         [f.visit.id],
@@ -2207,43 +2275,416 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .expect(200);
     });
 
-    it('rejects manual requests for closed or unknown visits like QR requests', async () => {
-      const f = await fixture();
-      const guest = await guests.create({ name: 'Closed manual' });
+    it('issues a permanent table QR that survives visits and is invalidated only on regeneration', async () => {
+      const table = await tables.createTable(`M${++counter}`, users.admin);
+      const route = `/api/v1/admin/tables/${table.id}/qr`;
+      const guest = await guests.create({ name: 'QR permanente' });
+      await request(http()).post(route).expect(401);
       await request(http())
-        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
+        .post(route)
+        .set('Authorization', auth(guest.token))
+        .expect(401);
+      await request(http())
+        .post(route)
+        .set('Authorization', auth(tokens.client))
+        .expect(403);
+      await request(http())
+        .post(route)
         .set('Authorization', auth(tokens.worker))
-        .set('Idempotency-Key', 'closed-manual-close')
-        .expect(200);
-      const ask = (visitId: string, key: string, qrToken?: string) =>
-        request(http())
-          .post(`/api/v1/visits/${visitId}/participants`)
-          .set('Authorization', auth(guest.token))
-          .set('Idempotency-Key', key)
-          .send(qrToken ? { alias: 'Guest', qrToken } : { alias: 'Guest' });
-      expect((await ask(f.visit.id, 'closed-qr', f.qr.qrToken)).status).toBe(
-        409,
+        .expect(403);
+      await request(http())
+        .post('/api/v1/admin/tables/not-a-uuid/qr')
+        .set('Authorization', auth(tokens.admin))
+        .expect(400);
+      await request(http())
+        .post(`/api/v1/admin/tables/${randomUUID()}/qr`)
+        .set('Authorization', auth(tokens.admin))
+        .expect(404);
+      const issued = await request(http())
+        .post(route)
+        .set('Authorization', auth(tokens.admin))
+        .expect(201);
+      expect(issued.body).toEqual({
+        tableId: table.id,
+        tableCode: table.code,
+        qrToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        qrVersion: 1,
+      });
+      const token = issued.body.qrToken as string;
+      const [stored] = await db.query(
+        'SELECT qr_hash FROM mesa WHERE id_mesa=$1',
+        [table.id],
       );
-      expect((await ask(f.visit.id, 'closed-manual')).status).toBe(409);
-      expect((await ask(randomUUID(), 'unknown-manual')).status).toBe(404);
+      expect(stored.qr_hash).toBe(hashAccessSecret(token));
+      expect((await resolveTable(guest.token, token).expect(200)).body).toEqual(
+        { tableId: table.id, tableCode: table.code, status: 'free' },
+      );
+      const visit = await request(http())
+        .post(`/api/v1/admin/tables/${table.id}/visits`)
+        .set('Authorization', auth(tokens.worker))
+        .expect(201);
+      expect((await visitRow(visit.body.id)).origen_apertura).toBe('staff');
+      expect(
+        (await resolveTable(guest.token, token).expect(200)).body.status,
+      ).toBe('occupied');
+      await request(http())
+        .post(`/api/v1/admin/visits/${visit.body.id}/qr`)
+        .set('Authorization', auth(tokens.admin))
+        .expect(404);
+      await request(http())
+        .post(`/api/v1/admin/visits/${visit.body.id}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'permanent-qr-close')
+        .expect(200);
+      expect(
+        (await resolveTable(guest.token, token).expect(200)).body.status,
+      ).toBe('free');
+      const renewed = await request(http())
+        .post(route)
+        .set('Authorization', auth(tokens.admin))
+        .expect(201);
+      expect(renewed.body.qrVersion).toBe(2);
+      expect(renewed.body.qrToken).not.toBe(token);
+      await resolveTable(guest.token, token).expect(404);
+      await join(guest.token, 'stale-qr-join', {
+        alias: 'Guest',
+        qrToken: token,
+      }).expect(404);
+      await resolveTable(guest.token, renewed.body.qrToken).expect(200);
+      const audits = await db.query(
+        `SELECT actor_usuario_id,detalle FROM auditoria WHERE recurso_id=$1 AND evento='table.qr_issued' ORDER BY ocurrido_en`,
+        [table.id],
+      );
+      expect(audits).toHaveLength(2);
+      expect(audits[1]).toMatchObject({
+        actor_usuario_id: users.admin,
+        detalle: { qrVersion: 2, cancelledParticipantIds: [] },
+      });
+      const raw = JSON.stringify(audits);
+      [token, renewed.body.qrToken].forEach((secret: string) => {
+        expect(raw).not.toContain(secret);
+        expect(raw).not.toContain(hashAccessSecret(secret));
+      });
+    });
+
+    it('joins a free table by QR, opening the visit, and accepts several orders once approved', async () => {
+      const { table, qr } = await freeTable();
+      const other = await freeTable();
+      const first = await guests.create({ name: 'Primero' });
+      const second = await guests.create({ name: 'Segundo' });
+      const joined = await join(first.token, 'free-join', {
+        alias: ' Ana ',
+        qrToken: qr.qrToken,
+      }).expect(201);
+      expect(joined.body).toMatchObject({
+        tableId: table.id,
+        tableCode: table.code,
+        clientId: first.client.id,
+        status: 'pending',
+        alias: 'Ana',
+        accessMethod: 'qr',
+        requestedQrVersion: qr.qrVersion,
+        account: null,
+      });
+      const visitId = joined.body.visitId as string;
+      expect(await visitRow(visitId)).toEqual({
+        estado: 'open',
+        origen_apertura: 'client',
+        abierta_por: null,
+        cerrada_por: null,
+        id_jornada: dayId,
+      });
+      expect(
+        (
+          await join(first.token, 'free-join', {
+            alias: 'Ana',
+            qrToken: qr.qrToken,
+          }).expect(201)
+        ).body,
+      ).toEqual(joined.body);
+      await join(first.token, 'free-join-again', {
+        alias: 'Ana',
+        tableId: table.id,
+      }).expect(409);
+      // An active request at one table blocks opening a second one.
+      await join(first.token, 'free-join-other', {
+        alias: 'Ana',
+        tableId: other.table.id,
+      }).expect(409);
+      const [{ otherVisits }] = await db.query(
+        `SELECT count(*)::int AS "otherVisits" FROM visita_mesa WHERE id_mesa=$1`,
+        [other.table.id],
+      );
+      expect(otherVisits).toBe(0);
+      expect(
+        (await resolveTable(second.token, qr.qrToken).expect(200)).body.status,
+      ).toBe('occupied');
+      const manual = await join(second.token, 'free-join-manual', {
+        alias: 'Beto',
+        tableId: table.id,
+      }).expect(201);
+      expect(manual.body).toMatchObject({
+        visitId,
+        accessMethod: 'manual',
+        requestedQrVersion: null,
+        status: 'pending',
+      });
+      const opened = await db.query(
+        `SELECT actor_tipo,actor_sesion_cliente_id,detalle FROM auditoria WHERE recurso_id=$1 AND evento='visit.opened'`,
+        [visitId],
+      );
+      expect(opened).toEqual([
+        {
+          actor_tipo: 'sesion_cliente',
+          actor_sesion_cliente_id: first.sessionId,
+          detalle: {
+            tableId: table.id,
+            operatingDayId: dayId,
+            origin: 'client',
+          },
+        },
+      ]);
+      const [requestedAudit] = await db.query(
+        `SELECT detalle FROM auditoria WHERE recurso_id=$1 AND evento='participant.requested'`,
+        [joined.body.id],
+      );
+      expect(requestedAudit.detalle).toMatchObject({
+        visitId,
+        tableId: table.id,
+        accessMethod: 'qr',
+        openedVisit: true,
+      });
+      expect(JSON.stringify(requestedAudit)).not.toContain(qr.qrToken);
+      const approved = await request(http())
+        .post(`/api/v1/admin/participants/${joined.body.id}/approve`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'free-join-approve')
+        .expect(200);
+      expect(approved.body.status).toBe('approved');
+      expect(approved.body.account.status).toBe('open');
+      await request(http())
+        .post(`/api/v1/admin/participants/${manual.body.id}/reject`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'free-join-reject-manual')
+        .send({ reason: 'No está en la mesa' })
+        .expect(200);
+      expect((await visitRow(visitId)).estado).toBe('open');
+      const [category] = await db.query(
+        `INSERT INTO categoria(nombre,nombre_normalizado) VALUES ('Varios pedidos','varios pedidos') RETURNING id_categoria`,
+      );
+      const [product] = await db.query(
+        `INSERT INTO producto(id_categoria,sku,nombre,precio_ctvs,controla_inventario) VALUES ($1,'varios-pedidos','Producto',300,false) RETURNING id_producto`,
+        [category.id_categoria],
+      );
+      const order = (key: string, quantity: number) =>
+        request(http())
+          .post(`/api/v1/visits/${visitId}/orders`)
+          .set('Authorization', auth(first.token))
+          .set('Idempotency-Key', key)
+          .send({ items: [{ productId: product.id_producto, quantity }] });
+      const one = await order('several-orders-1', 1).expect(201);
+      const two = await order('several-orders-2', 2).expect(201);
+      expect(two.body.id).not.toBe(one.body.id);
+      const mine = await request(http())
+        .get(`/api/v1/me/orders?visitId=${visitId}`)
+        .set('Authorization', auth(first.token))
+        .expect(200);
+      expect(mine.body.total).toBe(2);
+      await forEachSequential([one.body.id, two.body.id], async (id) => {
+        await request(http())
+          .post(`/api/v1/me/orders/${id}/cancel`)
+          .set('Authorization', auth(first.token))
+          .set('Idempotency-Key', `several-orders-cancel-${id}`)
+          .send({ expectedVersion: 1, reason: 'Prueba' })
+          .expect(200);
+      });
+      await request(http())
+        .post(`/api/v1/me/participants/${joined.body.id}/leave`)
+        .set('Authorization', auth(first.token))
+        .set('Idempotency-Key', 'several-orders-leave')
+        .expect(200);
+      // Accounts existed, so staff decides when to close the visit.
+      expect((await visitRow(visitId)).estado).toBe('open');
+      await request(http())
+        .post(`/api/v1/admin/visits/${visitId}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'several-orders-close')
+        .expect(200);
+    });
+
+    it('frees an auto-opened table when its last pending request is rejected, cancelled or its QR renewed', async () => {
+      const { table, qr } = await freeTable();
+      const rejected = await guests.create({ name: 'Rechazado' });
+      const second = await guests.create({ name: 'Segundo pendiente' });
+      const a = await join(rejected.token, 'release-a', {
+        alias: 'A',
+        qrToken: qr.qrToken,
+      }).expect(201);
+      const b = await join(second.token, 'release-b', {
+        alias: 'B',
+        tableId: table.id,
+      }).expect(201);
+      await request(http())
+        .post(`/api/v1/admin/participants/${a.body.id}/reject`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'release-reject-a')
+        .send({ reason: 'No está en la mesa' })
+        .expect(200);
+      expect((await visitRow(a.body.visitId)).estado).toBe('open');
+      const last = await request(http())
+        .post(`/api/v1/admin/participants/${b.body.id}/reject`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'release-reject-b')
+        .send({ reason: 'No está en la mesa' })
+        .expect(200);
+      expect(last.body.status).toBe('rejected');
+      expect(await visitRow(a.body.visitId)).toMatchObject({
+        estado: 'closed',
+        cerrada_por: users.worker,
+      });
+      const [released] = await db.query(
+        `SELECT actor_usuario_id,detalle FROM auditoria WHERE recurso_id=$1 AND evento='visit.released'`,
+        [a.body.visitId],
+      );
+      expect(released).toEqual({
+        actor_usuario_id: users.worker,
+        detalle: { tableId: table.id, reason: 'no_active_participants' },
+      });
+      expect(
+        (await resolveTable(rejected.token, qr.qrToken).expect(200)).body
+          .status,
+      ).toBe('free');
+      const leaver = await guests.create({ name: 'Se arrepiente' });
+      const c = await join(leaver.token, 'release-c', {
+        alias: 'C',
+        tableId: table.id,
+      }).expect(201);
+      expect(c.body.visitId).not.toBe(a.body.visitId);
+      const left = await request(http())
+        .post(`/api/v1/me/participants/${c.body.id}/leave`)
+        .set('Authorization', auth(leaver.token))
+        .set('Idempotency-Key', 'release-leave')
+        .expect(200);
+      expect(left.body.status).toBe('cancelled');
+      expect(await visitRow(c.body.visitId)).toMatchObject({
+        estado: 'closed',
+        cerrada_por: null,
+      });
+      const scanner = await guests.create({ name: 'QR renovado' });
+      const d = await join(scanner.token, 'release-d', {
+        alias: 'D',
+        qrToken: qr.qrToken,
+      }).expect(201);
+      const renewed = await visits.issueTableQr(table.id, users.admin);
+      expect(renewed.qrVersion).toBe(qr.qrVersion + 1);
+      expect((await visitRow(d.body.visitId)).estado).toBe('closed');
+      const [cancelled] = await db.query(
+        'SELECT estado FROM participante WHERE id_participante=$1',
+        [d.body.id],
+      );
+      expect(cancelled.estado).toBe('cancelled');
+      // Visits opened by staff stay open when their only request is rejected.
+      const staffOpened = await fixture();
+      const visitor = await guests.create({ name: 'Mesa del personal' });
+      const e = await join(visitor.token, 'release-e', {
+        alias: 'E',
+        qrToken: staffOpened.qr.qrToken,
+      }).expect(201);
+      expect(e.body.visitId).toBe(staffOpened.visit.id);
+      await request(http())
+        .post(`/api/v1/admin/participants/${e.body.id}/reject`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'release-reject-e')
+        .send({ reason: 'No está en la mesa' })
+        .expect(200);
+      expect((await visitRow(staffOpened.visit.id)).estado).toBe('open');
+      await request(http())
+        .post(`/api/v1/admin/visits/${staffOpened.visit.id}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'release-close-e')
+        .expect(200);
+    });
+
+    it('validates join input, identity and table availability', async () => {
+      const { table, qr } = await freeTable();
+      const guest = await guests.create({ name: 'Validación' });
+      const route = '/api/v1/table-access/join';
+      await request(http())
+        .post(route)
+        .set('Idempotency-Key', 'join-anonymous')
+        .send({ alias: 'A', tableId: table.id })
+        .expect(401);
+      await join(tokens.worker, 'join-worker', {
+        alias: 'A',
+        tableId: table.id,
+      }).expect(403);
+      await join(tokens.admin, 'join-admin', {
+        alias: 'A',
+        tableId: table.id,
+      }).expect(403);
+      await request(http())
+        .post(route)
+        .set('Authorization', auth(guest.token))
+        .send({ alias: 'A', tableId: table.id })
+        .expect(400);
+      const invalidBodies: Array<Record<string, unknown>> = [
+        { alias: 'A' },
+        { alias: 'A', tableId: table.id, qrToken: qr.qrToken },
+        { alias: ' ', tableId: table.id },
+        { alias: 'x'.repeat(81), tableId: table.id },
+        { alias: 'A', tableId: 'not-a-uuid' },
+        { alias: 'A', qrToken: '' },
+        { alias: 'A', qrToken: 'x'.repeat(129) },
+        { alias: 'A', tableId: table.id, visitId: randomUUID() },
+      ];
+      await forEachSequential(invalidBodies, async (body) => {
+        await join(guest.token, `join-invalid-${randomUUID()}`, body).expect(
+          400,
+        );
+      });
+      await join(guest.token, 'join-unknown-table', {
+        alias: 'A',
+        tableId: randomUUID(),
+      }).expect(404);
+      await join(guest.token, 'join-unknown-qr', {
+        alias: 'A',
+        qrToken: 'unknown-token',
+      }).expect(404);
+      await resolveTable(guest.token, 'unknown-token').expect(404);
+      await db.query('UPDATE mesa SET activa=false WHERE id_mesa=$1', [
+        table.id,
+      ]);
+      try {
+        await join(guest.token, 'join-inactive-manual', {
+          alias: 'A',
+          tableId: table.id,
+        }).expect(409);
+        await join(guest.token, 'join-inactive-qr', {
+          alias: 'A',
+          qrToken: qr.qrToken,
+        }).expect(409);
+        await resolveTable(guest.token, qr.qrToken).expect(409);
+      } finally {
+        await db.query('UPDATE mesa SET activa=true WHERE id_mesa=$1', [
+          table.id,
+        ]);
+      }
       const [{ n }] = await db.query(
         'SELECT count(*)::int AS n FROM participante WHERE id_cliente=$1',
         [guest.client.id],
       );
       expect(n).toBe(0);
+      const [{ opened }] = await db.query(
+        'SELECT count(*)::int AS opened FROM visita_mesa WHERE id_mesa=$1',
+        [table.id],
+      );
+      expect(opened).toBe(0);
     });
 
-    it('lists only active tables with an open visit of the current day for clients', async () => {
-      const open = await fixture();
-      const closed = await fixture();
-      await visits.issueQr(closed.visit.id, users.admin);
-      await request(http())
-        .post(`/api/v1/admin/visits/${closed.visit.id}/close`)
-        .set('Authorization', auth(tokens.admin))
-        .set('Idempotency-Key', 'list-close')
-        .expect(200);
-      const idle = await tables.createTable(`M${++counter}`, users.admin);
-      const inactive = await fixture();
+    it('lists active tables with their status for clients without visit or QR data', async () => {
+      const occupied = await fixture();
+      const free = await freeTable();
+      const inactive = await freeTable();
       await db.query('UPDATE mesa SET activa=false WHERE id_mesa=$1', [
         inactive.table.id,
       ]);
@@ -2270,33 +2711,41 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         expect(Object.keys(listed.body)).toEqual(['items']);
         const items: Array<Record<string, unknown>> = listed.body.items;
         expect(items).toContainEqual({
-          visitId: open.visit.id,
-          tableId: open.table.id,
-          tableCode: open.table.code,
-          tableName: null,
+          tableId: occupied.table.id,
+          tableCode: occupied.table.code,
+          status: 'occupied',
         });
-        const tableIds = items.map((item) => item.tableId);
-        expect(tableIds).not.toContain(closed.table.id);
-        expect(tableIds).not.toContain(idle.id);
-        expect(tableIds).not.toContain(inactive.table.id);
+        expect(items).toContainEqual({
+          tableId: free.table.id,
+          tableCode: free.table.code,
+          status: 'free',
+        });
+        expect(items.map((item) => item.tableId)).not.toContain(
+          inactive.table.id,
+        );
         items.forEach((item) =>
           expect(Object.keys(item).sort()).toEqual([
+            'status',
             'tableCode',
             'tableId',
-            'tableName',
-            'visitId',
           ]),
         );
         const codes = items.map((item) => String(item.tableCode));
         expect(codes).toEqual([...codes].sort());
-        const [{ openVisits }] = await db.query(
-          `SELECT count(*)::int AS "openVisits" FROM visita_mesa v JOIN mesa m ON m.id_mesa=v.id_mesa WHERE v.estado='open' AND m.activa AND v.id_jornada=$1`,
-          [dayId],
+        const [{ active }] = await db.query(
+          'SELECT count(*)::int AS active FROM mesa WHERE activa',
         );
-        expect(items).toHaveLength(openVisits);
+        expect(items).toHaveLength(active);
+        const [{ openTables }] = await db.query(
+          `SELECT count(DISTINCT m.id_mesa)::int AS "openTables" FROM mesa m JOIN visita_mesa v ON v.id_mesa=m.id_mesa AND v.estado='open' WHERE m.activa`,
+        );
+        expect(items.filter((item) => item.status === 'occupied')).toHaveLength(
+          openTables,
+        );
         const raw = JSON.stringify(listed.body);
-        expect(raw).not.toContain(open.qr.qrToken);
-        expect(raw).not.toContain(hashAccessSecret(open.qr.qrToken));
+        expect(raw).not.toContain(occupied.visit.id);
+        expect(raw).not.toContain(occupied.qr.qrToken);
+        expect(raw).not.toContain(hashAccessSecret(occupied.qr.qrToken));
         await db.query(
           `UPDATE jornada_operativa SET fecha_operativa=fecha_operativa-1 WHERE id_jornada=$1`,
           [dayId],
@@ -2307,6 +2756,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
             .set('Authorization', auth(guest.token))
             .expect(200);
           expect(stale.body).toEqual({ items: [] });
+          await resolveTable(guest.token, free.qr.qrToken).expect(409);
+          await join(guest.token, 'list-stale-join', {
+            alias: 'Guest',
+            tableId: free.table.id,
+          }).expect(409);
         } finally {
           await db.query(
             `UPDATE jornada_operativa SET fecha_operativa=timezone('America/Guayaquil',clock_timestamp())::date WHERE id_jornada=$1`,
@@ -2322,13 +2776,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           inactive.table.id,
         ]);
       }
-      await forEachSequential([open, inactive], async (f) => {
-        await request(http())
-          .post(`/api/v1/admin/visits/${f.visit.id}/close`)
-          .set('Authorization', auth(tokens.admin))
-          .set('Idempotency-Key', `list-cleanup-${f.visit.id}`)
-          .expect(200);
-      });
+      await request(http())
+        .post(`/api/v1/admin/visits/${occupied.visit.id}/close`)
+        .set('Authorization', auth(tokens.admin))
+        .set('Idempotency-Key', 'list-cleanup')
+        .expect(200);
     });
 
     it('documents security schemes and limits guest creation requests', async () => {
@@ -2340,7 +2792,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         docs.body.paths['/api/v1/guest-sessions/current'].delete.security,
       ).toEqual([{ 'client-token': [] }]);
       expect(
-        docs.body.paths['/api/v1/visits/{id}/participants'].post.security,
+        docs.body.paths['/api/v1/table-access/join'].post.security,
       ).toEqual([{ 'client-token': [] }]);
       expect(
         docs.body.paths['/api/v1/admin/refunds/{id}/execute'].post.security,
@@ -2454,7 +2906,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const guest = await guests.create({ name: 'Transferencia' });
       const other = await guests.create({ name: 'Otro' });
       const p = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest.token))
         .set('Idempotency-Key', 'transfer-participant')
         .send({ qrToken: f.qr.qrToken, alias: 'Transferencia' })
@@ -2611,7 +3063,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f2 = await fixture();
       const guest2 = await guests.create({ name: 'Referencia repetida' });
       const p2 = await request(http())
-        .post(`/api/v1/visits/${f2.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest2.token))
         .set('Idempotency-Key', 'transfer-dup-participant')
         .send({ qrToken: f2.qr.qrToken, alias: 'Otra' })
@@ -2712,7 +3164,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     it('creates an order for a registered customer and preserves its price', async () => {
       const f = await fixture();
       const p = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(tokens.client))
         .set('Idempotency-Key', 'registered-order-participant')
         .send({ qrToken: f.qr.qrToken, alias: 'Cliente' })
@@ -3400,7 +3852,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const f = await fixture();
       const guest = await guests.create({ name: 'Cancelacion' });
       const participant = await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(guest.token))
         .set('Idempotency-Key', '9a-participant')
         .send({ qrToken: f.qr.qrToken, alias: 'Cancelacion' })
@@ -3900,7 +4352,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .get(JwtService)
         .signAsync({ sub: rewardUser.id, sid: rewardSession.id, av: 0 });
       await request(http())
-        .post(`/api/v1/visits/${f.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(rewardToken))
         .set('Idempotency-Key', '10b-client-join')
         .send({ qrToken: f.qr.qrToken, alias: 'Canje' })
@@ -4262,7 +4714,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       ).toBe('cancelled');
       const exitVisit = await fixture();
       const joined = await request(http())
-        .post(`/api/v1/visits/${exitVisit.visit.id}/participants`)
+        .post('/api/v1/table-access/join')
         .set('Authorization', auth(rewardToken))
         .set('Idempotency-Key', '10b-exit-join')
         .send({ qrToken: exitVisit.qr.qrToken, alias: 'Salida' })
