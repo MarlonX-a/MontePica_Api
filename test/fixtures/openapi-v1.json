@@ -8905,6 +8905,272 @@
           "Autenticación"
         ]
       }
+    },
+    "/api/v1/admin/expenses": {
+      "get": {
+        "operationId": "AdminExpensesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-31",
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "insumos",
+                "sueldos",
+                "servicios",
+                "arriendo",
+                "mantenimiento",
+                "otros"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpensePageDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      },
+      "post": {
+        "operationId": "AdminExpensesController_create",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      }
+    },
+    "/api/v1/admin/expenses/{id}/void": {
+      "post": {
+        "operationId": "AdminExpensesController_void",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseVoidDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      }
+    },
+    "/api/v1/admin/finance/summary": {
+      "get": {
+        "operationId": "AdminFinanceController_summary",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-31",
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "day",
+              "type": "string",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceSummaryDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Ingresos, gastos y ganancia por día, semana o mes en la zona horaria operativa.",
+        "tags": [
+          "Finanzas"
+        ]
+      }
     }
   },
   "schemas": {
@@ -13421,6 +13687,348 @@
       "required": [
         "token",
         "newPassword"
+      ]
+    },
+    "ExpenseActorDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "ExpenseResponseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number",
+          "description": "Importe en centavos de USD."
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "description": {
+          "type": "string",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "voided"
+          ]
+        },
+        "recordedBy": {
+          "$ref": "#/components/schemas/ExpenseActorDto"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "voidedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "voidedBy": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ExpenseActorDto"
+            }
+          ]
+        },
+        "voidReason": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "amountCents",
+        "date",
+        "description",
+        "status",
+        "recordedBy",
+        "createdAt",
+        "voidedAt",
+        "voidedBy",
+        "voidReason"
+      ]
+    },
+    "ExpensePageDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ExpenseResponseDto"
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "page": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ]
+    },
+    "ExpenseCreateDto": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Importe en centavos de USD."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "example": "2026-03-02",
+          "description": "Fecha operativa del gasto; no puede ser futura."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "category",
+        "amountCents",
+        "date"
+      ]
+    },
+    "ExpenseVoidDto": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "FinanceTotalsDto": {
+      "type": "object",
+      "properties": {
+        "incomeCents": {
+          "type": "number",
+          "description": "Pagos confirmados (efectivo y transferencia) menos devoluciones ejecutadas, en centavos."
+        },
+        "cashIncomeCents": {
+          "type": "number",
+          "description": "Pagos confirmados en efectivo, en centavos."
+        },
+        "transferIncomeCents": {
+          "type": "number",
+          "description": "Transferencias confirmadas, en centavos."
+        },
+        "refundsCents": {
+          "type": "number",
+          "description": "Devoluciones ejecutadas, en centavos."
+        },
+        "expensesCents": {
+          "type": "number",
+          "description": "Gastos no anulados, en centavos."
+        },
+        "netCents": {
+          "type": "number",
+          "description": "Ingresos menos gastos, en centavos."
+        },
+        "ordersCount": {
+          "type": "number",
+          "description": "Pedidos entregados de las jornadas del rango."
+        }
+      },
+      "required": [
+        "incomeCents",
+        "cashIncomeCents",
+        "transferIncomeCents",
+        "refundsCents",
+        "expensesCents",
+        "netCents",
+        "ordersCount"
+      ]
+    },
+    "FinanceSeriesPointDto": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "format": "date",
+          "description": "Primer día del periodo (lunes para semanas)."
+        },
+        "incomeCents": {
+          "type": "number"
+        },
+        "expensesCents": {
+          "type": "number"
+        },
+        "netCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "period",
+        "incomeCents",
+        "expensesCents",
+        "netCents"
+      ]
+    },
+    "FinanceCategoryAmountDto": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "category",
+        "amountCents"
+      ]
+    },
+    "FinanceTopProductDto": {
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "revenueCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "productId",
+        "name",
+        "quantity",
+        "revenueCents"
+      ]
+    },
+    "FinanceSummaryDto": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "groupBy": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD"
+          ]
+        },
+        "totals": {
+          "$ref": "#/components/schemas/FinanceTotalsDto"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceSeriesPointDto"
+          }
+        },
+        "expensesByCategory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceCategoryAmountDto"
+          }
+        },
+        "topProducts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceTopProductDto"
+          }
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "groupBy",
+        "currency",
+        "totals",
+        "series",
+        "expensesByCategory",
+        "topProducts"
       ]
     }
   }
