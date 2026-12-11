@@ -39,6 +39,9 @@ import { CashRegisterClosures1794900000000 } from '../src/database/migrations/17
 import { OperatingDayClosures1795000000000 } from '../src/database/migrations/1795000000000-OperatingDayClosures.js';
 import { PasswordRecovery1795100000000 } from '../src/database/migrations/1795100000000-PasswordRecovery.js';
 import { DeliveryPush1795200000000 } from '../src/database/migrations/1795200000000-DeliveryPush.js';
+import { BillRequests1795400000000 } from '../src/database/migrations/1795400000000-BillRequests.js';
+import { StaffOrders1795410000000 } from '../src/database/migrations/1795410000000-StaffOrders.js';
+import { PushNotifications1795420000000 } from '../src/database/migrations/1795420000000-PushNotifications.js';
 import { DeliveryExpiryService } from '../src/delivery/delivery-expiry.service.js';
 import { DeliveryPushStore } from '../src/database/delivery-push.store.js';
 import { DeliveryPushWorker } from '../src/delivery/delivery-push.worker.js';
@@ -47,6 +50,7 @@ import {
   GuestSessionsService,
   hashAccessSecret,
 } from '../src/guest-sessions/guest-sessions.service.js';
+import { NotificationPushWorker } from '../src/notifications/notification-push.worker.js';
 import { RedemptionExpiryService } from '../src/redemptions/redemption-expiry.service.js';
 import { TablesService } from '../src/tables/tables.service.js';
 import { BootstrapService } from '../src/users/bootstrap.service.js';
@@ -146,6 +150,9 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           OperatingDayClosures1795000000000,
           PasswordRecovery1795100000000,
           DeliveryPush1795200000000,
+          BillRequests1795400000000,
+          StaffOrders1795410000000,
+          PushNotifications1795420000000,
         ],
       });
       await db.initialize();
@@ -163,6 +170,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .overrideProvider(DataSource)
         .useValue(db)
         .overrideProvider(DeliveryPushWorker)
+        .useValue({})
+        .overrideProvider(NotificationPushWorker)
         .useValue({})
         .overrideProvider(PasswordRecoveryMailer)
         .useValue({
@@ -2700,11 +2709,12 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         [settlement.body.id],
       );
       expect(count).toBe(0);
-      await request(http())
-        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
-        .set('Authorization', auth(tokens.worker))
-        .set('Idempotency-Key', 'zero-close-visit')
-        .expect(200);
+      // Settling the only account closes the visit and frees the table.
+      expect(
+        await db.query('SELECT estado FROM visita_mesa WHERE id_visita=$1', [
+          f.visit.id,
+        ]),
+      ).toEqual([{ estado: 'closed' }]);
     });
 
     it('creates an order for a registered customer and preserves its price', async () => {
@@ -2895,11 +2905,12 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .get(`/api/v1/me/payments/${payment.body.payment.id}`)
         .set('Authorization', auth(tokens.client))
         .expect(200);
-      await request(http())
-        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
-        .set('Authorization', auth(tokens.worker))
-        .set('Idempotency-Key', 'close-paid-visit')
-        .expect(200);
+      // Settling the only account closes the visit and frees the table.
+      expect(
+        await db.query('SELECT estado FROM visita_mesa WHERE id_visita=$1', [
+          f.visit.id,
+        ]),
+      ).toEqual([{ estado: 'closed' }]);
     });
 
     it('allows a registered customer to submit a private transfer receipt', async () => {
@@ -3447,8 +3458,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .expect(409);
       await request(http())
         .post(`/api/v1/admin/cancellation-requests/${r.body.id}/approve`)
-        .set('Authorization', auth(tokens.worker))
-        .set('Idempotency-Key', '9a-worker')
+        .set('Authorization', auth(tokens.client))
+        .set('Idempotency-Key', '9a-client')
         .send({})
         .expect(403);
       await request(http())

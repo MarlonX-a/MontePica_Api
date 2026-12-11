@@ -4,6 +4,7 @@ import { AuditService } from '../common/audit/audit.service.js';
 import { type TableActor } from '../common/audit/table-audit.js';
 import { ParticipationIdempotencyService } from '../common/idempotency/participation-idempotency.service.js';
 import { type ClientIdentity } from '../common/identity/client-access.guard.js';
+import { PushNotificationsService } from '../notifications/push-notifications.service.js';
 import { ParticipantsService } from '../participants/participants.service.js';
 import { AccountsService } from './accounts.service.js';
 import { ConsumptionAccount } from './entities/consumption-account.entity.js';
@@ -22,6 +23,7 @@ export class AccountBillRequestService {
     private readonly participants: ParticipantsService,
     private readonly accounts: AccountsService,
     private readonly auditLog: AuditService,
+    private readonly notifications: PushNotificationsService,
   ) {}
 
   request(id: string, client: ClientIdentity, key?: string) {
@@ -64,6 +66,11 @@ export class AccountBillRequestService {
                 pendingCents: account.pendingCents,
               },
             );
+            await this.notifications.tableNeedsAttention(m, {
+              accountId: id,
+              reason: 'billRequested',
+              referenceId: id,
+            });
           }
           return {
             resourceId: id,

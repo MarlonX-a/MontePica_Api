@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { BillRequests1795400000000 } from '../src/database/migrations/1795400000000-BillRequests.js';
 import { StaffOrders1795410000000 } from '../src/database/migrations/1795410000000-StaffOrders.js';
+import { PushNotifications1795420000000 } from '../src/database/migrations/1795420000000-PushNotifications.js';
 import {
   type PostgresTestApp,
   startPostgresApp,
@@ -23,8 +24,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
 
     beforeAll(async () => {
       ctx = await startPostgresApp('mp_staff_orders_test', {
-        extraMigrations: [BillRequests1795400000000, StaffOrders1795410000000],
-        disabledProviders: [],
+        extraMigrations: [
+          BillRequests1795400000000,
+          StaffOrders1795410000000,
+          PushNotifications1795420000000,
+        ],
       });
       scenario = tableScenarios(ctx);
     }, 60000);

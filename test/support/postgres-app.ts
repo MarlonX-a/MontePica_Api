@@ -36,6 +36,7 @@ import { PasswordRecovery1795100000000 } from '../../src/database/migrations/179
 import { DeliveryPush1795200000000 } from '../../src/database/migrations/1795200000000-DeliveryPush.js';
 import { DeliveryPushWorker } from '../../src/delivery/delivery-push.worker.js';
 import { hashAccessSecret } from '../../src/guest-sessions/guest-sessions.service.js';
+import { NotificationPushWorker } from '../../src/notifications/notification-push.worker.js';
 
 type MigrationClass = new () => MigrationInterface;
 
@@ -92,7 +93,7 @@ export interface PostgresTestApp {
  */
 export async function startPostgresApp(
   prefix: string,
-  options: { extraMigrations: MigrationClass[]; disabledProviders: unknown[] },
+  options: { extraMigrations: MigrationClass[] },
 ): Promise<PostgresTestApp> {
   const databaseName = `${prefix}_${randomUUID().replaceAll('-', '')}`;
   const credentials = Object.fromEntries(
@@ -156,17 +157,17 @@ export async function startPostgresApp(
         `Las entidades no coinciden con el esquema: ${schemaDiff.map((q) => q.query).join('; ')}`,
       );
     const { AppModule } = await import('../../src/app.module.js');
-    let builder = Test.createTestingModule({ imports: [AppModule] })
+    const receipts = new Map<string, Buffer>();
+    // Push workers stay off: specs drive the queues by hand and never reach Expo.
+    const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DataSource)
       .useValue(db)
       .overrideProvider(DeliveryPushWorker)
       .useValue({})
+      .overrideProvider(NotificationPushWorker)
+      .useValue({})
       .overrideProvider(PasswordRecoveryMailer)
-      .useValue({ send: () => undefined });
-    for (const provider of options.disabledProviders)
-      builder = builder.overrideProvider(provider).useValue({});
-    const receipts = new Map<string, Buffer>();
-    const module = await builder
+      .useValue({ send: () => undefined })
       .overrideProvider(ReceiptStorageService)
       .useValue({
         prefix: 'test/receipts/',

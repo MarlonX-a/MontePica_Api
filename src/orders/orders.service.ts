@@ -22,6 +22,7 @@ import { OperationalContextService } from '../common/transactions/operational-co
 import { DeliveryDetails } from '../delivery/entities/delivery-details.entity.js';
 import { DeliveryRequest } from '../delivery/entities/delivery-request.entity.js';
 import { DeliverySettings } from '../delivery/entities/delivery-settings.entity.js';
+import { PushNotificationsService } from '../notifications/push-notifications.service.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
 import { OperationsSettings } from '../operations/entities/operations-settings.entity.js';
 import { Participant } from '../participants/entities/participant.entity.js';
@@ -65,6 +66,7 @@ export class OrdersService {
     private readonly operationalContext: OperationalContextService,
     private readonly inventoryOperations: OrderInventoryService,
     private readonly authorization: AuthorizationService,
+    private readonly notifications: PushNotificationsService,
   ) {}
 
   async create(
@@ -231,6 +233,13 @@ export class OrdersService {
         byStaff,
       },
     );
+    // Orders the waiter takes are already known to him; only client orders call him over.
+    if (!byStaff)
+      await this.notifications.tableNeedsAttention(m, {
+        accountId: account.id,
+        reason: 'newOrder',
+        referenceId: order.id,
+      });
     return {
       resourceId: order.id,
       response: await this.detail(order.id, clientId ?? undefined, false, m),
