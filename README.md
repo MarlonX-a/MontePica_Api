@@ -523,10 +523,11 @@ Cada área tiene un módulo propietario, controladores separados por acceso, ser
 | `accounts`, `settlements`, `payments`, `transfers` | Consumo, liquidaciones, cobros y comprobantes privados.                                         |
 | `cancellations`, `refunds`                         | Solicitudes y decisiones de cancelación; ejecución de devoluciones.                             |
 | `points`, `rewards`, `redemptions`                 | Acumulaciones, catálogo de recompensas, reservas, decisiones y vencimiento de canjes.           |
+| `finance`                                          | Gastos del negocio y resumen de ingresos, gastos y ganancia.                                    |
 
 Los servicios usan `@InjectRepository`, `Repository<Entity>` y QueryBuilder. Las lecturas independientes utilizan los repositorios inyectados. Dentro de una transacción, las consultas y escrituras utilizan `manager.getRepository(Entity)` y los QueryBuilder del mismo `EntityManager`. Las expresiones de filtros, agregaciones y subconsultas permanecen parametrizadas. No existen repositorios propios ni un registro global `PersistenceModule`.
 
-`src/database/entities.ts` contiene el registro explícito de las 51 entidades que comparten API, migraciones y comandos. Los mapeos conservan nombres físicos, relaciones, restricciones e índices del esquema migrado. Los valores `bigint` se mantienen como cadenas o enteros grandes hasta validar su rango; las respuestas usan proyecciones explícitas, sin exponer entidades completas ni secretos. La reorganización no requiere migraciones y mantiene `synchronize: false`.
+`src/database/entities.ts` contiene el registro explícito de las 52 entidades que comparten API, migraciones y comandos. Los mapeos conservan nombres físicos, relaciones, restricciones e índices del esquema migrado. Los valores `bigint` se mantienen como cadenas o enteros grandes hasta validar su rango; las respuestas usan proyecciones explícitas, sin exponer entidades completas ni secretos. La reorganización no requiere migraciones y mantiene `synchronize: false`.
 
 `OrdersService`, `OrdersEditingService`, `OrdersLifecycleService` y `OrdersQueryService` separan creación, edición, transiciones y consultas. `OperationsSettingsService`, `OperatingDaysService` y `OperatingDayClosureService` separan configuración, apertura y cierre. Las consultas de cuentas, las liquidaciones y las devoluciones tienen sus propios servicios y módulos. Recompensas y canjes también están separados.
 
@@ -549,6 +550,21 @@ npm run test:e2e
 ```
 
 La suite unitaria verifica reglas y límites de arquitectura: ausencia de repositorios propios, persistencia fuera de controladores y guards, proveedores con un único propietario y módulos sin ciclos. La suite E2E crea y elimina una base PostgreSQL temporal, simula S3, verifica migraciones y compara los mapeos TypeORM con el esquema migrado sin diferencias. Las credenciales deben permitir crear esa base temporal; `MontePica` no es el destino de las migraciones ni de los datos de prueba. No ejecutes un build que borre `dist` mientras esté activo el servidor en vigilancia.
+
+## Finanzas del administrador
+
+La migración `1795600000000-BusinessExpenses` crea la tabla `gasto` y los permisos `finance.read` y `finance.manage`, asignados solo al rol `admin`. Es reversible únicamente mientras no existan gastos. Un gasto no se edita ni se elimina: solo admite una anulación, protegida por un disparador.
+
+| Endpoint                                | Permiso          | Uso                                                                        |
+| --------------------------------------- | ---------------- | -------------------------------------------------------------------------- |
+| `POST /api/v1/admin/expenses`           | `finance.manage` | Registrar un gasto (requiere `Idempotency-Key`).                           |
+| `GET /api/v1/admin/expenses`            | `finance.read`   | Listar gastos con `from`, `to`, `category`, `page`, `limit`.               |
+| `POST /api/v1/admin/expenses/{id}/void` | `finance.manage` | Anular un gasto con `{ "reason": "Motivo" }` (requiere `Idempotency-Key`). |
+| `GET /api/v1/admin/finance/summary`     | `finance.read`   | Resumen con `from`, `to` y `groupBy` (`day`, `week`, `month`).             |
+
+El cuerpo de registro es `{ "category": "insumos", "amountCents": 1250, "date": "2026-03-02", "description": "Opcional" }`. Las categorías son `insumos`, `sueldos`, `servicios`, `arriendo`, `mantenimiento` y `otros`. El importe es un entero positivo en centavos de USD y la fecha no puede ser posterior a la fecha operativa actual. Las listas se ordenan por fecha descendente e incluyen los gastos anulados con `status: "voided"`.
+
+El resumen usa la zona horaria operativa (`America/Guayaquil` por defecto). Los ingresos son los pagos confirmados en efectivo (fecha de registro) y por transferencia (fecha de confirmación) menos las devoluciones ejecutadas (fecha de ejecución). Los gastos anulados no se suman y la ganancia es ingresos menos gastos. Las semanas empiezan el lunes y cada periodo se identifica con su primer día. `ordersCount` y los cinco productos más vendidos salen de los pedidos entregados de las jornadas del rango, con la versión vigente de cada pedido. El rango admite hasta 366 días.
 
 ## Avisos de cobertura a domicilio
 
