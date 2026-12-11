@@ -135,7 +135,7 @@ export class ParticipantsService {
           });
           if (active.length)
             throw new ConflictException(
-              'Ya tienes una solicitud o participación activa en una mesa.',
+              'Ya tienes una solicitud o mesa activa.',
             );
           const table = await this.tableAccess.lockJoinTarget(
             m,

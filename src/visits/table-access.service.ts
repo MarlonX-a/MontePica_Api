@@ -24,7 +24,11 @@ import { VisitsService } from './visits.service.js';
 const INVALID_QR = 'QR vencido o inválido.';
 const TABLE_UNAVAILABLE = 'La mesa no está disponible.';
 const OPERATION_CLOSED = 'El local no está atendiendo en este momento.';
-const OPEN_VISIT_STATUS = `CASE WHEN EXISTS (SELECT 1 FROM visita_mesa v WHERE v.id_mesa=m.id_mesa AND v.estado='open') THEN 'occupied' ELSE 'free' END`;
+// A visit opened by a still-pending client request does not block the table for other
+// clients: it counts as occupied only once staff opened it or approved someone.
+const OPEN_VISIT_STATUS = `CASE WHEN EXISTS (SELECT 1 FROM visita_mesa v WHERE v.id_mesa=m.id_mesa AND v.estado='open'
+  AND (v.origen_apertura='staff' OR EXISTS (SELECT 1 FROM participante p WHERE p.id_visita=v.id_visita AND p.estado='approved')))
+  THEN 'occupied' ELSE 'free' END`;
 const CURRENT_OPEN_DAY = `j.estado='open' AND j.fecha_operativa=timezone(s.zona_horaria,clock_timestamp())::date`;
 
 @Injectable()

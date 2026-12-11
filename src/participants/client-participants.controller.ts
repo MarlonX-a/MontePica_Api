@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -24,6 +25,7 @@ import {
   type ClientIdentity,
   CurrentClient,
 } from '../common/identity/client-access.guard.js';
+import { ClientThrottlerGuard } from '../common/identity/client-throttler.guard.js';
 import { EmptyParticipationBodyDto } from './dto/empty-participation-body.dto.js';
 import { JoinTableDto } from './dto/join-table.dto.js';
 import { JoinedTableDto } from './dto/joined-table.dto.js';
@@ -58,6 +60,9 @@ export class ClientParticipantsController {
   constructor(private readonly service: ParticipantsService) {}
 
   @Post('table-access/join')
+  // Method guards run after the class ClientAccessGuard, so the limit is per client.
+  @UseGuards(ClientThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @idempotencyHeader()
   @ApiOperation({
     summary: 'Solicitar ingreso a una mesa con su QR o eligiéndola sin QR.',
@@ -65,6 +70,10 @@ export class ClientParticipantsController {
       'Envía exactamente uno de qrToken o tableId. Si la mesa está libre, la solicitud abre su visita; si está ocupada, se suma a la visita actual. La solicitud queda pendiente hasta que el personal confirme que la persona está en la mesa.',
   })
   @ApiCreatedResponse({ type: JoinedTableDto })
+  @ApiResponse({
+    status: 429,
+    description: 'Más de 10 intentos de ingreso por minuto del mismo cliente.',
+  })
   join(
     @Body() dto: JoinTableDto,
     @CurrentClient() client: ClientIdentity,

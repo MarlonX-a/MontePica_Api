@@ -8909,6 +8909,9 @@
           },
           "409": {
             "description": "Conflicto de estado o clave."
+          },
+          "429": {
+            "description": "Más de 10 intentos de ingreso por minuto del mismo cliente."
           }
         },
         "security": [

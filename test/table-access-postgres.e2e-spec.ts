@@ -2407,18 +2407,22 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         tableId: table.id,
       }).expect(409);
       // An active request at one table blocks opening a second one.
-      await join(first.token, 'free-join-other', {
+      const blocked = await join(first.token, 'free-join-other', {
         alias: 'Ana',
         tableId: other.table.id,
       }).expect(409);
+      expect(blocked.body.message).toBe(
+        'Ya tienes una solicitud o mesa activa.',
+      );
       const [{ otherVisits }] = await db.query(
         `SELECT count(*)::int AS "otherVisits" FROM visita_mesa WHERE id_mesa=$1`,
         [other.table.id],
       );
       expect(otherVisits).toBe(0);
+      // A visit opened by a pending request does not mark the table as occupied.
       expect(
         (await resolveTable(second.token, qr.qrToken).expect(200)).body.status,
-      ).toBe('occupied');
+      ).toBe('free');
       const manual = await join(second.token, 'free-join-manual', {
         alias: 'Beto',
         tableId: table.id,
@@ -2462,6 +2466,9 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .expect(200);
       expect(approved.body.status).toBe('approved');
       expect(approved.body.account.status).toBe('open');
+      expect(
+        (await resolveTable(second.token, qr.qrToken).expect(200)).body.status,
+      ).toBe('occupied');
       await request(http())
         .post(`/api/v1/admin/participants/${manual.body.id}/reject`)
         .set('Authorization', auth(tokens.worker))
@@ -2608,6 +2615,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     it('validates join input, identity and table availability', async () => {
       const { table, qr } = await freeTable();
       const guest = await guests.create({ name: 'Validación' });
+      const other = await guests.create({ name: 'Validación mesa' });
       const route = '/api/v1/table-access/join';
       await request(http())
         .post(route)
@@ -2642,11 +2650,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           400,
         );
       });
-      await join(guest.token, 'join-unknown-table', {
+      await join(other.token, 'join-unknown-table', {
         alias: 'A',
         tableId: randomUUID(),
       }).expect(404);
-      await join(guest.token, 'join-unknown-qr', {
+      await join(other.token, 'join-unknown-qr', {
         alias: 'A',
         qrToken: 'unknown-token',
       }).expect(404);
@@ -2655,11 +2663,11 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         table.id,
       ]);
       try {
-        await join(guest.token, 'join-inactive-manual', {
+        await join(other.token, 'join-inactive-manual', {
           alias: 'A',
           tableId: table.id,
         }).expect(409);
-        await join(guest.token, 'join-inactive-qr', {
+        await join(other.token, 'join-inactive-qr', {
           alias: 'A',
           qrToken: qr.qrToken,
         }).expect(409);
@@ -2679,6 +2687,140 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         [table.id],
       );
       expect(opened).toBe(0);
+    });
+
+    it('allows one active request or table per client until it is left', async () => {
+      const a = await freeTable();
+      const b = await freeTable();
+      const guest = await guests.create({ name: 'Una mesa' });
+      const first = await join(guest.token, 'single-a', {
+        alias: 'Única',
+        tableId: a.table.id,
+      }).expect(201);
+      const blocked = await join(guest.token, 'single-b', {
+        alias: 'Única',
+        qrToken: b.qr.qrToken,
+      }).expect(409);
+      expect(blocked.body.message).toBe(
+        'Ya tienes una solicitud o mesa activa.',
+      );
+      const [{ opened }] = await db.query(
+        'SELECT count(*)::int AS opened FROM visita_mesa WHERE id_mesa=$1',
+        [b.table.id],
+      );
+      expect(opened).toBe(0);
+      await request(http())
+        .post(`/api/v1/me/participants/${first.body.id}/leave`)
+        .set('Authorization', auth(guest.token))
+        .set('Idempotency-Key', 'single-leave-a')
+        .expect(200);
+      const second = await join(guest.token, 'single-b-again', {
+        alias: 'Única',
+        qrToken: b.qr.qrToken,
+      }).expect(201);
+      await request(http())
+        .post(`/api/v1/admin/participants/${second.body.id}/approve`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'single-approve-b')
+        .expect(200);
+      const seated = await join(guest.token, 'single-a-while-seated', {
+        alias: 'Única',
+        tableId: a.table.id,
+      }).expect(409);
+      expect(seated.body.message).toBe(
+        'Ya tienes una solicitud o mesa activa.',
+      );
+      await request(http())
+        .post(`/api/v1/me/participants/${second.body.id}/leave`)
+        .set('Authorization', auth(guest.token))
+        .set('Idempotency-Key', 'single-leave-b')
+        .expect(200);
+      await request(http())
+        .post(`/api/v1/admin/visits/${second.body.visitId}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'single-close-b')
+        .expect(200);
+    });
+
+    it('keeps a table free for clients while its client-opened visit has only pending requests', async () => {
+      const { table, qr } = await freeTable();
+      const first = await guests.create({ name: 'Pendiente uno' });
+      const second = await guests.create({ name: 'Pendiente dos' });
+      const lister = await guests.create({ name: 'Observador' });
+      const statusOf = async () => {
+        const listed = await request(http())
+          .get('/api/v1/table-access/tables')
+          .set('Authorization', auth(lister.token))
+          .expect(200);
+        return listed.body.items.find(
+          (item: { tableId: string }) => item.tableId === table.id,
+        )?.status;
+      };
+      const a = await join(first.token, 'pending-free-a', {
+        alias: 'Uno',
+        qrToken: qr.qrToken,
+      }).expect(201);
+      expect(await statusOf()).toBe('free');
+      expect(
+        (await resolveTable(lister.token, qr.qrToken).expect(200)).body.status,
+      ).toBe('free');
+      const b = await join(second.token, 'pending-free-b', {
+        alias: 'Dos',
+        tableId: table.id,
+      }).expect(201);
+      expect(b.body.visitId).toBe(a.body.visitId);
+      // Staff still see the open visit and its pending requests.
+      const staffTable = await request(http())
+        .get(`/api/v1/admin/tables/${table.id}`)
+        .set('Authorization', auth(tokens.worker))
+        .expect(200);
+      expect(staffTable.body.openVisitId).toBe(a.body.visitId);
+      const pending = await request(http())
+        .get(
+          `/api/v1/admin/visits/${a.body.visitId}/participants?status=pending`,
+        )
+        .set('Authorization', auth(tokens.worker))
+        .expect(200);
+      expect(pending.body.total).toBe(2);
+      await request(http())
+        .post(`/api/v1/admin/participants/${a.body.id}/approve`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'pending-free-approve')
+        .expect(200);
+      expect(await statusOf()).toBe('occupied');
+      await forEachSequential([a, b], async (p, index) => {
+        await request(http())
+          .post(`/api/v1/me/participants/${p.body.id}/leave`)
+          .set('Authorization', auth(index === 0 ? first.token : second.token))
+          .set('Idempotency-Key', `pending-free-leave-${index}`)
+          .expect(200);
+      });
+      await request(http())
+        .post(`/api/v1/admin/visits/${a.body.visitId}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'pending-free-close')
+        .expect(200);
+    });
+
+    it('limits join attempts per client', async () => {
+      const limited = await guests.create({ name: 'Insistente' });
+      const fresh = await guests.create({ name: 'Otro cliente' });
+      const attempt = (token: string, index: number) =>
+        join(token, `limit-${index}-${randomUUID()}`, {
+          alias: 'Prueba',
+          tableId: randomUUID(),
+        });
+      await forEachSequential(
+        Array.from({ length: 10 }, (_, index) => index),
+        async (index) => {
+          await attempt(limited.token, index).expect(404);
+        },
+      );
+      const throttled = await attempt(limited.token, 10).expect(429);
+      expect(throttled.body.message).toBe(
+        'Demasiadas solicitudes de ingreso. Espera un momento e inténtalo de nuevo.',
+      );
+      await attempt(fresh.token, 0).expect(404);
     });
 
     it('lists active tables with their status for clients without visit or QR data', async () => {
@@ -2737,7 +2879,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         );
         expect(items).toHaveLength(active);
         const [{ openTables }] = await db.query(
-          `SELECT count(DISTINCT m.id_mesa)::int AS "openTables" FROM mesa m JOIN visita_mesa v ON v.id_mesa=m.id_mesa AND v.estado='open' WHERE m.activa`,
+          `SELECT count(DISTINCT m.id_mesa)::int AS "openTables" FROM mesa m JOIN visita_mesa v ON v.id_mesa=m.id_mesa AND v.estado='open'
+           WHERE m.activa AND (v.origen_apertura='staff' OR EXISTS (SELECT 1 FROM participante p WHERE p.id_visita=v.id_visita AND p.estado='approved'))`,
         );
         expect(items.filter((item) => item.status === 'occupied')).toHaveLength(
           openTables,
