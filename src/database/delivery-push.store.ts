@@ -1,17 +1,15 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
+import {
+  type PushJob,
+  type PushQueue,
+  type PushSendState,
+} from '../notifications/push.types.js';
 
 type Decision = 'approved' | 'rejected';
-type SendState = 'pending' | 'receipt' | 'accepted' | 'failed' | 'skipped';
 
-export interface DeliveryPushJob {
-  id: string;
-  reservation: string;
-  deviceId: string | null;
+export interface DeliveryPushJob extends PushJob {
   decision: Decision;
-  ticket: string | null;
-  attempts: number;
-  expired: boolean;
 }
 
 // The session and role are checked again immediately before contacting Expo.
@@ -25,36 +23,8 @@ const activeDevices = `
     AND u.activo AND r.codigo = 'client'`;
 
 @Injectable()
-export class DeliveryPushStore {
+export class DeliveryPushStore implements PushQueue<DeliveryPushJob> {
   constructor(private readonly db: DataSource) {}
-
-  async register(sessionId: string, token: string): Promise<void> {
-    await this.db.transaction(async (m) => {
-      // Serialize the short registry transaction across API instances.
-      await m.query('SELECT pg_advisory_xact_lock(520000, 1)');
-      const [session] = await m.query(
-        `SELECT id_sesion_usuario FROM sesion_usuario
-         WHERE id_sesion_usuario = $1 AND revocada_en IS NULL
-           AND expira_en > clock_timestamp() FOR UPDATE`,
-        [sessionId],
-      );
-      if (!session) throw new UnauthorizedException('Sesión no válida.');
-      await m.query(
-        `DELETE FROM dispositivo_push
-         WHERE (id_sesion = $1 AND token <> $2) OR (token = $2 AND id_sesion <> $1)`,
-        [sessionId, token],
-      );
-      await m.query(
-        `INSERT INTO dispositivo_push(id_sesion, token) VALUES ($1, $2)
-         ON CONFLICT (id_sesion) DO NOTHING`,
-        [sessionId, token],
-      );
-    });
-  }
-
-  async unregister(sessionId: string): Promise<void> {
-    await this.db.query('DELETE FROM dispositivo_push WHERE id_sesion = $1', [sessionId]);
-  }
 
   async enqueue(m: EntityManager, requestId: string, clientId: string, decision: Decision): Promise<void> {
     await m.query(
@@ -102,7 +72,7 @@ export class DeliveryPushStore {
     return row?.token;
   }
 
-  async save(job: DeliveryPushJob, state: SendState, delay = 0, ticket = job.ticket): Promise<void> {
+  async save(job: DeliveryPushJob, state: PushSendState, delay = 0, ticket = job.ticket): Promise<void> {
     await this.db.query(
       `UPDATE envio_push_domicilio
        SET estado = $3, ticket = $4, siguiente_en = clock_timestamp() + $5 * interval '1 second',

@@ -14,6 +14,7 @@ import { FloorModule } from './floor/floor.module.js';
 import { GuestSessionsModule } from './guest-sessions/guest-sessions.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { OperationsModule } from './operations/operations.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { ParticipantsModule } from './participants/participants.module.js';
@@ -65,6 +66,7 @@ import { VisitsModule } from './visits/visits.module.js';
     FloorModule,
     HealthModule,
     InventoryModule,
+    NotificationsModule,
     OperationsModule,
     OrdersModule,
     ParticipantsModule,
