@@ -10,6 +10,7 @@ import { CatalogModule } from './catalog/catalog.module.js';
 import { validateEnvironment } from './config/environment.validation.js';
 import { createDatabaseOptions } from './database/database.options.js';
 import { DeliveryModule } from './delivery/delivery.module.js';
+import { FloorModule } from './floor/floor.module.js';
 import { GuestSessionsModule } from './guest-sessions/guest-sessions.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
@@ -61,6 +62,7 @@ import { VisitsModule } from './visits/visits.module.js';
     CatalogModule,
     GuestSessionsModule,
     DeliveryModule,
+    FloorModule,
     HealthModule,
     InventoryModule,
     OperationsModule,
