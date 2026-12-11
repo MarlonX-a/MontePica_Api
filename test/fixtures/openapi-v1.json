@@ -2012,20 +2012,42 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/PushDeviceDto" }
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceDto"
+              }
             }
           }
         },
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       },
       "delete": {
         "operationId": "PushDeviceController_unregister",
         "parameters": [],
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       }
     },
     "/api/v1/me/redemptions": {
@@ -4330,6 +4352,69 @@
             "access-token": []
           }
         ],
+        "tags": [
+          "Pedidos administrativos"
+        ]
+      },
+      "put": {
+        "operationId": "AdminOrdersController_edit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Pedido no recibido, versión distinta o sin inventario."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Editar un pedido local recibido, sin plazo del cliente (orders.edit).",
         "tags": [
           "Pedidos administrativos"
         ]
@@ -8905,6 +8990,260 @@
           "Autenticación"
         ]
       }
+    },
+    "/api/v1/me/accounts/{id}/bill-request": {
+      "post": {
+        "operationId": "ClientAccountsController_requestBill",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "404": {
+            "description": "Recurso no encontrado."
+          },
+          "409": {
+            "description": "Cuenta cerrada o sin saldo."
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "summary": "Pedir la cuenta: avisa al mesero; solo cuentas abiertas con saldo.",
+        "tags": [
+          "Cuentas del cliente"
+        ]
+      }
+    },
+    "/api/v1/admin/push-device": {
+      "put": {
+        "operationId": "AdminPushDeviceController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Registrar el token de Expo de la sesión para avisos de mesas que requieren atención.",
+        "tags": [
+          "Dispositivo push"
+        ]
+      },
+      "delete": {
+        "operationId": "AdminPushDeviceController_unregister",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
+      }
+    },
+    "/api/v1/admin/visits/{visitId}/orders": {
+      "post": {
+        "operationId": "AdminVisitOrdersController_create",
+        "parameters": [
+          {
+            "name": "visitId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffCreateOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Participante fuera de la visita."
+          },
+          "409": {
+            "description": "Participante no aprobado, producto inactivo o sin stock."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Tomar un pedido para un cliente aprobado de la mesa; admite productos ocultos del menú (orders.edit).",
+        "tags": [
+          "Pedidos administrativos"
+        ]
+      }
+    },
+    "/api/v1/admin/floor": {
+      "get": {
+        "operationId": "AdminFloorController_floor",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FloorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Falta permiso tables.read."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Tablero de mesas activas: estado, atención y saldo; primero las que requieren atención.",
+        "tags": [
+          "Salón del mesero"
+        ]
+      }
+    },
+    "/api/v1/admin/floor/tables/{tableId}": {
+      "get": {
+        "operationId": "AdminFloorController_table",
+        "parameters": [
+          {
+            "name": "tableId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Falta permiso tables.read."
+          },
+          "404": {
+            "description": "Mesa no encontrada."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Detalle de mesa: solicitudes, comandas y cuentas de la visita abierta.",
+        "tags": [
+          "Salón del mesero"
+        ]
+      }
     }
   },
   "schemas": {
@@ -11079,6 +11418,9 @@
           "type": "string",
           "format": "uuid"
         },
+        "productName": {
+          "type": "string"
+        },
         "quantity": {
           "type": "number"
         },
@@ -11099,6 +11441,7 @@
       "required": [
         "id",
         "productId",
+        "productName",
         "quantity",
         "unitPriceCents",
         "subtotalCents",
@@ -11201,6 +11544,10 @@
             "USD"
           ]
         },
+        "createdByStaff": {
+          "type": "boolean",
+          "description": "Pedido tomado por el personal para el cliente."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11226,6 +11573,7 @@
         "notes",
         "totalCents",
         "currency",
+        "createdByStaff",
         "items"
       ]
     },
@@ -11434,6 +11782,10 @@
             "USD"
           ]
         },
+        "createdByStaff": {
+          "type": "boolean",
+          "description": "Pedido tomado por el personal para el cliente."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11465,6 +11817,7 @@
         "notes",
         "totalCents",
         "currency",
+        "createdByStaff",
         "items",
         "history"
       ]
@@ -11600,6 +11953,12 @@
           "nullable": true,
           "format": "date-time"
         },
+        "billRequestedAt": {
+          "type": "string",
+          "nullable": true,
+          "format": "date-time",
+          "description": "Momento en que el cliente pidió la cuenta."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11649,6 +12008,7 @@
         "status",
         "createdAt",
         "closedAt",
+        "billRequestedAt",
         "items",
         "totalCents",
         "paidCents",
@@ -12892,7 +13252,9 @@
           "maxLength": 200
         }
       },
-      "required": ["expoPushToken"]
+      "required": [
+        "expoPushToken"
+      ]
     },
     "DeliveryRequestDto": {
       "type": "object",
@@ -13421,6 +13783,455 @@
       "required": [
         "token",
         "newPassword"
+      ]
+    },
+    "StaffCreateOrderDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderItemDto"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Participante aprobado de la visita que recibe el pedido."
+        }
+      },
+      "required": [
+        "items",
+        "participantId"
+      ]
+    },
+    "FloorAttentionDto": {
+      "type": "object",
+      "properties": {
+        "pendingParticipants": {
+          "type": "number",
+          "description": "Solicitudes de ingreso por aprobar."
+        },
+        "pendingOrders": {
+          "type": "number",
+          "description": "Pedidos del cliente en estado submitted (recibidos); los tomados por el personal no cuentan."
+        },
+        "billRequested": {
+          "type": "boolean",
+          "description": "Alguna cuenta abierta pidió el cobro y debe."
+        }
+      },
+      "required": [
+        "pendingParticipants",
+        "pendingOrders",
+        "billRequested"
+      ]
+    },
+    "FloorTableDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ]
+        },
+        "needsAttention": {
+          "type": "boolean"
+        },
+        "attention": {
+          "$ref": "#/components/schemas/FloorAttentionDto"
+        },
+        "visitId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true
+        },
+        "openedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "totalCents": {
+          "type": "number",
+          "description": "Consumo total de la visita en centavos."
+        },
+        "pendingCents": {
+          "type": "number",
+          "description": "Saldo pendiente de la visita en centavos."
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status",
+        "needsAttention",
+        "attention",
+        "visitId",
+        "openedAt",
+        "totalCents",
+        "pendingCents"
+      ]
+    },
+    "FloorDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorTableDto"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "FloorParticipantDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "finished"
+          ]
+        },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitó sin escanear el QR (\"Sin QR\")."
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "alias",
+        "status",
+        "accessMethod",
+        "requestedAt"
+      ]
+    },
+    "FloorOrderItemDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "productName": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unitPriceCents": {
+          "type": "number"
+        },
+        "subtotalCents": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productName",
+        "quantity",
+        "unitPriceCents",
+        "subtotalCents",
+        "notes"
+      ]
+    },
+    "FloorOrderDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "preparing",
+            "ready",
+            "delivered",
+            "cancelled"
+          ]
+        },
+        "version": {
+          "type": "number",
+          "description": "Versión vigente; se envía como expectedVersion."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "notes": {
+          "type": "string",
+          "nullable": true
+        },
+        "totalCents": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD"
+          ]
+        },
+        "createdByStaff": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorOrderItemDto"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "participantId",
+        "alias",
+        "status",
+        "version",
+        "submittedAt",
+        "notes",
+        "totalCents",
+        "currency",
+        "createdByStaff",
+        "items"
+      ]
+    },
+    "FloorAccountDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "totalCents": {
+          "type": "number"
+        },
+        "paidCents": {
+          "type": "number"
+        },
+        "pendingCents": {
+          "type": "number"
+        },
+        "billRequestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "participantId",
+        "alias",
+        "totalCents",
+        "paidCents",
+        "pendingCents",
+        "billRequestedAt",
+        "status"
+      ]
+    },
+    "FloorPendingTransferDto": {
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "accountId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amountCents": {
+          "type": "number"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paymentId",
+        "accountId",
+        "amountCents",
+        "submittedAt"
+      ]
+    },
+    "FloorCancellationRequestDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "orderId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "reason",
+        "requestedAt"
+      ]
+    },
+    "FloorVisitDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "openedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorParticipantDto"
+          }
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorOrderDto"
+          }
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorAccountDto"
+          }
+        },
+        "pendingTransfers": {
+          "description": "Transferencias por verificar de las cuentas de la visita.",
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorPendingTransferDto"
+          }
+        },
+        "cancellationRequests": {
+          "description": "Solicitudes de cancelación del cliente pendientes de decisión.",
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorCancellationRequestDto"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "openedAt",
+        "participants",
+        "orders",
+        "accounts",
+        "pendingTransfers",
+        "cancellationRequests"
+      ]
+    },
+    "TableDetailDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ]
+        },
+        "visit": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FloorVisitDto"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status",
+        "visit"
       ]
     }
   }
