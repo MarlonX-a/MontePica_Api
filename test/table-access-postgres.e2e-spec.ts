@@ -39,6 +39,7 @@ import { CashRegisterClosures1794900000000 } from '../src/database/migrations/17
 import { OperatingDayClosures1795000000000 } from '../src/database/migrations/1795000000000-OperatingDayClosures.js';
 import { PasswordRecovery1795100000000 } from '../src/database/migrations/1795100000000-PasswordRecovery.js';
 import { DeliveryPush1795200000000 } from '../src/database/migrations/1795200000000-DeliveryPush.js';
+import { ClientOpenedVisits1795300000000 } from '../src/database/migrations/1795300000000-ClientOpenedVisits.js';
 import { DeliveryExpiryService } from '../src/delivery/delivery-expiry.service.js';
 import { DeliveryPushStore } from '../src/database/delivery-push.store.js';
 import { DeliveryPushWorker } from '../src/delivery/delivery-push.worker.js';
@@ -146,6 +147,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           OperatingDayClosures1795000000000,
           PasswordRecovery1795100000000,
           DeliveryPush1795200000000,
+          ClientOpenedVisits1795300000000,
         ],
       });
       await db.initialize();

@@ -82,10 +82,11 @@ export interface VisitFindVisitaMesaRow {
   tableId: string;
   operatingDayId: string;
   status: string;
+  origin: string;
   openedAt: Date;
-  closedAt: Date;
-  openedBy: string;
-  closedBy: string;
+  closedAt: Date | null;
+  openedBy: string | null;
+  closedBy: string | null;
 }
 
 export interface TransitionFindParticipanteRow {
