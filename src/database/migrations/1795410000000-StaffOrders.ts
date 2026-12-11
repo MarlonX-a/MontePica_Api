@@ -1,6 +1,9 @@
 import { type MigrationInterface, type QueryRunner } from 'typeorm';
 
-/** Lets staff edit received orders and take orders for a seated client. */
+/**
+ * Lets staff edit received orders, take orders for a seated client and decide dine-in
+ * cancellation requests at the table (delivery decisions stay with the administrator).
+ */
 export class StaffOrders1795410000000 implements MigrationInterface {
   async up(q: QueryRunner): Promise<void> {
     await q.query(
@@ -12,6 +15,9 @@ export class StaffOrders1795410000000 implements MigrationInterface {
     await q.query(
       `INSERT INTO rol_permiso(id_rol,id_permiso) SELECT r.id_rol,p.id_permiso FROM rol r CROSS JOIN permiso p WHERE r.codigo IN ('admin','worker') AND p.codigo='orders.edit'`,
     );
+    await q.query(
+      `INSERT INTO rol_permiso(id_rol,id_permiso) SELECT r.id_rol,p.id_permiso FROM rol r CROSS JOIN permiso p WHERE r.codigo='worker' AND p.codigo='cancellations.decide' ON CONFLICT DO NOTHING`,
+    );
   }
 
   async down(q: QueryRunner): Promise<void> {
@@ -22,6 +28,9 @@ export class StaffOrders1795410000000 implements MigrationInterface {
       throw new Error(
         'No se puede revertir: existen pedidos tomados por el personal.',
       );
+    await q.query(
+      `DELETE FROM rol_permiso WHERE id_rol=(SELECT id_rol FROM rol WHERE codigo='worker') AND id_permiso=(SELECT id_permiso FROM permiso WHERE codigo='cancellations.decide')`,
+    );
     await q.query(
       `DELETE FROM rol_permiso WHERE id_permiso IN (SELECT id_permiso FROM permiso WHERE codigo='orders.edit')`,
     );

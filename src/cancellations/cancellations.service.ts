@@ -241,7 +241,6 @@ export class CancellationsService {
               decision === 'approve' || decision === 'reject'
                 ? 'cancellations.decide'
                 : 'cancellations.read',
-              decision !== 'withdraw',
             );
         },
         action: async (m) => {
@@ -268,6 +267,9 @@ export class CancellationsService {
                 : r.actor_usuario !== client.userId))
           )
             throw new NotFoundException('Solicitud no encontrada.');
+          // Waiters decide dine-in requests at the table; delivery may refund, so it stays admin-only.
+          if (!client && r.modalidad === 'delivery')
+            await this.staff(m, a, 'cancellations.decide', true);
           const status = {
             approve: 'approved',
             reject: 'rejected',
