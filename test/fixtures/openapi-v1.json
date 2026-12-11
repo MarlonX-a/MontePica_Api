@@ -2012,20 +2012,42 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/PushDeviceDto" }
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceDto"
+              }
             }
           }
         },
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       },
       "delete": {
         "operationId": "PushDeviceController_unregister",
         "parameters": [],
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       }
     },
     "/api/v1/me/redemptions": {
@@ -2732,58 +2754,7 @@
             "access-token": []
           }
         ],
-        "summary": "Abrir visita e invalidar QR anterior (visits.manage).",
-        "tags": [
-          "Mesas y visitas"
-        ]
-      }
-    },
-    "/api/v1/admin/visits/{id}/qr": {
-      "post": {
-        "operationId": "TablesController_qr",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IssuedTableQrDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Datos o UUID inválidos."
-          },
-          "401": {
-            "description": "JWT o sesión inválida."
-          },
-          "403": {
-            "description": "Falta el permiso requerido."
-          },
-          "404": {
-            "description": "Recurso inexistente."
-          },
-          "409": {
-            "description": "Estado operativo incompatible o duplicado."
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "summary": "Emitir QR nuevo y cancelar solicitudes pendientes (visits.manage).",
+        "summary": "Abrir visita de una mesa libre (visits.manage).",
         "tags": [
           "Mesas y visitas"
         ]
@@ -2870,7 +2841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedTableQrDto"
+                  "$ref": "#/components/schemas/ClientTableDto"
                 }
               }
             }
@@ -2885,10 +2856,10 @@
             "description": "El usuario autenticado no es cliente."
           },
           "404": {
-            "description": "QR desconocido, renovado o de una visita anterior."
+            "description": "QR desconocido o reemplazado por uno nuevo."
           },
           "409": {
-            "description": "Mesa inactiva o jornada fuera de condiciones operativas."
+            "description": "Mesa inactiva o sin jornada abierta en la fecha actual."
           }
         },
         "security": [
@@ -2896,7 +2867,7 @@
             "client-token": []
           }
         ],
-        "summary": "Resolver QR como cliente registrado o invitado.",
+        "summary": "Identificar la mesa de un QR como cliente registrado o invitado.",
         "tags": [
           "Acceso a mesas"
         ]
@@ -2904,7 +2875,7 @@
     },
     "/api/v1/table-access/tables": {
       "get": {
-        "description": "Devuelve mesas activas con visita abierta en la jornada operativa actual, ordenadas por código. Sin jornada abierta devuelve una lista vacía.",
+        "description": "Devuelve las mesas activas ordenadas por código, libres u ocupadas. Sin jornada abierta en la fecha operativa actual devuelve una lista vacía. No expone visitas ni datos del QR.",
         "operationId": "TableAccessController_listTables",
         "parameters": [],
         "responses": {
@@ -2913,7 +2884,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AvailableTablesDto"
+                  "$ref": "#/components/schemas/ClientTablesDto"
                 }
               }
             }
@@ -2930,87 +2901,9 @@
             "client-token": []
           }
         ],
-        "summary": "Listar mesas con visita abierta para solicitar ingreso sin QR.",
+        "summary": "Listar mesas para elegir una sin escanear el QR.",
         "tags": [
           "Acceso a mesas"
-        ]
-      }
-    },
-    "/api/v1/visits/{id}/participants": {
-      "post": {
-        "operationId": "ClientParticipantsController_request",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "idempotency-key",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Clave única para reintentos de la operación, de 1 a 128 caracteres.",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RequestParticipationDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ParticipantDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Datos, UUID o clave inválidos."
-          },
-          "401": {
-            "description": "Sesión inválida."
-          },
-          "403": {
-            "description": "Se requiere identidad de cliente."
-          },
-          "404": {
-            "description": "Recurso o QR no encontrado."
-          },
-          "409": {
-            "description": "Conflicto de estado o clave."
-          }
-        },
-        "security": [
-          {
-            "client-token": []
-          }
-        ],
-        "summary": "Solicitar ingreso a una mesa con QR o de forma manual.",
-        "tags": [
-          "Participación en mesas"
         ]
       }
     },
@@ -8905,6 +8798,129 @@
           "Autenticación"
         ]
       }
+    },
+    "/api/v1/admin/tables/{id}/qr": {
+      "post": {
+        "description": "Devuelve el token una sola vez; solo se guarda su hash. Regenerar invalida el QR anterior y cancela las solicitudes pendientes hechas con él.",
+        "operationId": "TablesController_qr",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedTableQrDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos o UUID inválidos."
+          },
+          "401": {
+            "description": "JWT o sesión inválida."
+          },
+          "403": {
+            "description": "Falta el permiso requerido."
+          },
+          "404": {
+            "description": "Recurso inexistente."
+          },
+          "409": {
+            "description": "Estado operativo incompatible o duplicado."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Generar o regenerar el QR permanente de la mesa (tables.manage).",
+        "tags": [
+          "Mesas y visitas"
+        ]
+      }
+    },
+    "/api/v1/table-access/join": {
+      "post": {
+        "description": "Envía exactamente uno de qrToken o tableId. Si la mesa está libre, la solicitud abre su visita; si está ocupada, se suma a la visita actual. La solicitud queda pendiente hasta que el personal confirme que la persona está en la mesa.",
+        "operationId": "ClientParticipantsController_join",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Clave única para reintentos de la operación, de 1 a 128 caracteres.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinTableDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinedTableDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos, UUID o clave inválidos."
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Se requiere identidad de cliente."
+          },
+          "404": {
+            "description": "Recurso o QR no encontrado."
+          },
+          "409": {
+            "description": "Conflicto de estado o clave."
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "summary": "Solicitar ingreso a una mesa con su QR o eligiéndola sin QR.",
+        "tags": [
+          "Participación en mesas"
+        ]
+      }
     }
   },
   "schemas": {
@@ -10482,13 +10498,16 @@
     "IssuedTableQrDto": {
       "type": "object",
       "properties": {
-        "visitId": {
+        "tableId": {
           "type": "string",
           "format": "uuid"
         },
+        "tableCode": {
+          "type": "string"
+        },
         "qrToken": {
           "type": "string",
-          "description": "Secreto de un solo retorno; al emitir otro se invalida el anterior."
+          "description": "Secreto permanente de la mesa para imprimir en el QR. Se entrega una sola vez; generar otro invalida el anterior."
         },
         "qrVersion": {
           "type": "number",
@@ -10496,7 +10515,8 @@
         }
       },
       "required": [
-        "visitId",
+        "tableId",
+        "tableCode",
         "qrToken",
         "qrVersion"
       ]
@@ -10579,92 +10599,6 @@
       },
       "required": [
         "qrToken"
-      ]
-    },
-    "ResolvedTableQrDto": {
-      "type": "object",
-      "properties": {
-        "visitId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableCode": {
-          "type": "string"
-        },
-        "qrVersion": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "visitId",
-        "tableId",
-        "tableCode",
-        "qrVersion"
-      ]
-    },
-    "AvailableTableDto": {
-      "type": "object",
-      "properties": {
-        "visitId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableCode": {
-          "type": "string"
-        },
-        "tableName": {
-          "type": "string",
-          "nullable": true,
-          "description": "Las mesas aún no tienen nombre; se identifican por código."
-        }
-      },
-      "required": [
-        "visitId",
-        "tableId",
-        "tableCode",
-        "tableName"
-      ]
-    },
-    "AvailableTablesDto": {
-      "type": "object",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/components/schemas/AvailableTableDto"
-          }
-        }
-      },
-      "required": [
-        "items"
-      ]
-    },
-    "RequestParticipationDto": {
-      "type": "object",
-      "properties": {
-        "qrToken": {
-          "type": "string",
-          "description": "Token del QR escaneado. Si se omite, la solicitud es manual y el personal debe confirmar la presencia en la mesa.",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "alias": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        }
-      },
-      "required": [
-        "alias"
       ]
     },
     "ConsumptionAccountDto": {
@@ -10840,6 +10774,14 @@
             "closed"
           ]
         },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "staff",
+            "client"
+          ],
+          "description": "client: la abrió la primera solicitud de ingreso de un cliente; no tiene responsable del personal."
+        },
         "openedAt": {
           "format": "date-time",
           "type": "string"
@@ -10851,7 +10793,8 @@
         },
         "openedBy": {
           "type": "string",
-          "format": "uuid"
+          "format": "uuid",
+          "nullable": true
         },
         "closedBy": {
           "type": "string",
@@ -10864,6 +10807,7 @@
         "tableId",
         "operatingDayId",
         "status",
+        "origin",
         "openedAt",
         "closedAt",
         "openedBy",
@@ -12892,7 +12836,9 @@
           "maxLength": 200
         }
       },
-      "required": ["expoPushToken"]
+      "required": [
+        "expoPushToken"
+      ]
     },
     "DeliveryRequestDto": {
       "type": "object",
@@ -13421,6 +13367,161 @@
       "required": [
         "token",
         "newPassword"
+      ]
+    },
+    "ClientTableDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ],
+          "description": "occupied: la mesa tiene una visita abierta; al unirse, la solicitud se suma a esa visita."
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status"
+      ]
+    },
+    "ClientTablesDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ClientTableDto"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "JoinTableDto": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tableId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Mesa elegida de la lista, sin QR. La solicitud queda marcada como manual y el personal confirma la presencia."
+        },
+        "qrToken": {
+          "type": "string",
+          "description": "Token del QR permanente escaneado en la mesa.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "alias"
+      ]
+    },
+    "JoinedTableDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "visitId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "clientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "cancelled",
+            "finished"
+          ]
+        },
+        "requestedQrVersion": {
+          "type": "number",
+          "nullable": true
+        },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
+        },
+        "requestedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "rejectionReason": {
+          "type": "string",
+          "nullable": true
+        },
+        "account": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ConsumptionAccountDto"
+            }
+          ]
+        },
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "visitId",
+        "clientId",
+        "alias",
+        "status",
+        "requestedQrVersion",
+        "accessMethod",
+        "requestedAt",
+        "approvedAt",
+        "finishedAt",
+        "rejectionReason",
+        "account",
+        "tableId",
+        "tableCode"
       ]
     }
   }
