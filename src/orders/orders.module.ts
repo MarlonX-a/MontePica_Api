@@ -11,6 +11,7 @@ import { ParticipantsModule } from '../participants/participants.module.js';
 import { PointsLedgerModule } from '../points/points-ledger.module.js';
 import { RedemptionReservationsModule } from '../redemptions/redemption-reservations.module.js';
 import { AdminOrdersController } from './admin-orders.controller.js';
+import { AdminVisitOrdersController } from './admin-visit-orders.controller.js';
 import { ClientOrdersController } from './client-orders.controller.js';
 import { Order } from './entities/order.entity.js';
 import { OrderInventoryModule } from './order-inventory.module.js';
@@ -34,7 +35,11 @@ import { OrdersService } from './orders.service.js';
     AccountLifecycleModule,
     TypeOrmModule.forFeature([Order]),
   ],
-  controllers: [AdminOrdersController, ClientOrdersController],
+  controllers: [
+    AdminOrdersController,
+    AdminVisitOrdersController,
+    ClientOrdersController,
+  ],
   providers: [
     OrdersEditingService,
     OrdersLifecycleService,

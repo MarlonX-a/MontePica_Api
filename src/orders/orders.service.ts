@@ -11,9 +11,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ConsumptionAccount } from '../accounts/entities/consumption-account.entity.js';
 import { ConsumptionAssignment } from '../accounts/entities/consumption-assignment.entity.js';
+import { type AuthenticatedRequestContext } from '../auth/auth.types.js';
 import { CashRegister } from '../cash/entities/cash-register.entity.js';
 import { AuditService } from '../common/audit/audit.service.js';
+import { type TableActor } from '../common/audit/table-audit.js';
 import { ParticipationIdempotencyService } from '../common/idempotency/participation-idempotency.service.js';
+import { AuthorizationService } from '../common/identity/authorization.service.js';
 import { type ClientIdentity } from '../common/identity/client-access.guard.js';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
 import { DeliveryDetails } from '../delivery/entities/delivery-details.entity.js';
@@ -26,6 +29,7 @@ import { ParticipantsService } from '../participants/participants.service.js';
 import { SettlementItem } from '../settlements/entities/settlement-item.entity.js';
 import { Settlement } from '../settlements/entities/settlement.entity.js';
 import { type CreateOrderDto } from './dto/create-order.dto.js';
+import { type StaffCreateOrderDto } from './dto/staff-create-order.dto.js';
 import { OrderHistory } from './entities/order-history.entity.js';
 import { OrderItem } from './entities/order-item.entity.js';
 import { OrderVersion } from './entities/order-version.entity.js';
@@ -60,6 +64,7 @@ export class OrdersService {
     private readonly auditLog: AuditService,
     private readonly operationalContext: OperationalContextService,
     private readonly inventoryOperations: OrderInventoryService,
+    private readonly authorization: AuthorizationService,
   ) {}
 
   async create(
@@ -68,9 +73,7 @@ export class OrdersService {
     client: ClientIdentity,
     key?: string,
   ) {
-    const ids = dto.items.map((item) => item.productId.toLowerCase());
-    if (new Set(ids).size !== ids.length)
-      throw new BadRequestException('No se admiten productos repetidos.');
+    const ids = this.productIds(dto);
     const actor = client.guestSessionId
       ? { guestSessionId: client.guestSessionId }
       : { userId: client.userId };
@@ -90,78 +93,178 @@ export class OrdersService {
           });
           if (!own) throw new NotFoundException('Participación no encontrada.');
         },
-        action: async (m) => {
-          const zone = await this.operationalContext.lockTableOperations(m);
-          await this.operationalContext.lockActiveVisit(m, visitId, zone);
-          const [account] = await this.createFindParticipanteNext(m, {
+        action: (m) =>
+          this.submitLocalOrder(m, {
             visitId,
-            clientId: client.clientId,
-          });
-          if (!account)
-            throw new ConflictException(
-              'Se requiere una participación aprobada y cuenta abierta.',
-            );
-          const [cash] = await this.createFindCaja(m, {
-            day: account.day,
-          });
-          if (cash?.estado === 'closed')
-            throw new ConflictException(
-              'La caja de la jornada ya fue cerrada.',
-            );
-          const [pending] = await this.editFindLiquidacion(m, {
-            id_cuenta: account.id,
-          });
-          if (pending)
-            throw new ConflictException(
-              'La cuenta tiene una liquidación pendiente.',
-            );
-          const { products, inventory, total } = await this.prepareOrderItems(
-            m,
-            account.day,
+            dto,
             ids,
-            dto,
-          );
-          const [order] = await this.createInsertPedido(m, {
-            day: account.day,
-            visitId,
-            id: account.id,
-            userId: actor.userId ?? null,
-            guestSessionId: actor.guestSessionId ?? null,
-          });
-          const [version] = await this.createInsertVersionPedido(m, {
-            id: order.id,
-            total,
-            notes: dto.notes ?? null,
-          });
-          await this.persistOrderItems(m, {
-            dto,
-            products,
-            inventory,
-            versionId: version.id,
-            accountId: account.id,
-          });
-          await this.createInsertHistorialPedido(m, {
-            id: order.id,
-            versionId: version.id,
-            userId: actor.userId ?? null,
-            guestSessionId: actor.guestSessionId ?? null,
-            actorType: actor.guestSessionId ? 'sesion_cliente' : 'usuario',
-          });
-          await this.auditLog.append(
-            m,
             actor,
-            'pedido',
-            order.id,
-            'order.submitted',
-            { visitId, accountId: account.id, totalCents: total },
-          );
-          return {
-            resourceId: order.id,
-            response: await this.detail(order.id, client.clientId, false, m),
-          };
-        },
+            clientId: client.clientId,
+            findAccount: () =>
+              this.createFindParticipanteNext(m, {
+                visitId,
+                clientId: client.clientId,
+              }),
+          }),
       },
     );
+  }
+
+  /**
+   * The waiter takes an order for an approved client of the table. It may include active products
+   * hidden from the menu and is born confirmed in the received state; preparation starts as usual.
+   */
+  async createForParticipant(
+    visitId: string,
+    dto: StaffCreateOrderDto,
+    staff: AuthenticatedRequestContext,
+    key?: string,
+  ) {
+    const ids = this.productIds(dto);
+    return this.idempotency.run(
+      { userId: staff.userId },
+      `admin/visits/${visitId.toLowerCase()}/orders`,
+      key,
+      dto,
+      201,
+      'pedido',
+      {
+        authorize: async (m) => {
+          await this.authorization.requirePermission(m, staff, 'orders.edit', {
+            permissionMessage: 'No tienes permiso para tomar pedidos.',
+          });
+        },
+        action: (m) =>
+          this.submitLocalOrder(m, {
+            visitId,
+            dto,
+            ids,
+            actor: { userId: staff.userId },
+            clientId: null,
+            findAccount: () =>
+              this.lockParticipantAccount(m, visitId, dto.participantId),
+          }),
+      },
+    );
+  }
+
+  private productIds(dto: CreateOrderDto) {
+    const ids = dto.items.map((item) => item.productId.toLowerCase());
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('No se admiten productos repetidos.');
+    return ids;
+  }
+
+  /** Shared local order path; a null clientId means the staff member submits it for the client. */
+  private async submitLocalOrder(
+    m: EntityManager,
+    input: {
+      visitId: string;
+      dto: CreateOrderDto;
+      ids: string[];
+      actor: TableActor;
+      clientId: string | null;
+      findAccount: () => Promise<CreateFindParticipanteNextRow[]>;
+    },
+  ) {
+    const { visitId, dto, ids, actor, clientId } = input;
+    const byStaff = clientId === null;
+    const zone = await this.operationalContext.lockTableOperations(m);
+    await this.operationalContext.lockActiveVisit(m, visitId, zone);
+    const [account] = await input.findAccount();
+    if (!account)
+      throw new ConflictException(
+        'Se requiere una participación aprobada y cuenta abierta.',
+      );
+    const [cash] = await this.createFindCaja(m, { day: account.day });
+    if (cash?.estado === 'closed')
+      throw new ConflictException('La caja de la jornada ya fue cerrada.');
+    const [pending] = await this.editFindLiquidacion(m, {
+      id_cuenta: account.id,
+    });
+    if (pending)
+      throw new ConflictException('La cuenta tiene una liquidación pendiente.');
+    const { products, inventory, total } = await this.prepareOrderItems(
+      m,
+      account.day,
+      ids,
+      dto,
+      byStaff,
+    );
+    const [order] = await this.createInsertPedido(m, {
+      day: account.day,
+      visitId,
+      id: account.id,
+      userId: actor.userId ?? null,
+      guestSessionId: actor.guestSessionId ?? null,
+      byStaff,
+    });
+    const [version] = await this.createInsertVersionPedido(m, {
+      id: order.id,
+      total,
+      notes: dto.notes ?? null,
+    });
+    await this.persistOrderItems(m, {
+      dto,
+      products,
+      inventory,
+      versionId: version.id,
+      accountId: account.id,
+    });
+    await this.createInsertHistorialPedido(m, {
+      id: order.id,
+      versionId: version.id,
+      userId: actor.userId ?? null,
+      guestSessionId: actor.guestSessionId ?? null,
+      actorType: actor.guestSessionId ? 'sesion_cliente' : 'usuario',
+    });
+    await this.auditLog.append(
+      m,
+      actor,
+      'pedido',
+      order.id,
+      'order.submitted',
+      {
+        visitId,
+        accountId: account.id,
+        totalCents: total,
+        byStaff,
+      },
+    );
+    return {
+      resourceId: order.id,
+      response: await this.detail(order.id, clientId ?? undefined, false, m),
+    };
+  }
+
+  /** 404 when the participant is not part of the visit; no row when it cannot order yet. */
+  private async lockParticipantAccount(
+    m: EntityManager,
+    visitId: string,
+    participantId: string,
+  ): Promise<CreateFindParticipanteNextRow[]> {
+    const [row] = await m
+      .getRepository(Participant)
+      .createQueryBuilder('p')
+      .select([
+        'p.estado AS status',
+        'c.id_cuenta AS id',
+        'c.id_jornada AS day',
+        'c.estado AS "accountStatus"',
+      ])
+      .leftJoin(ConsumptionAccount, 'c', 'c.id_participante=p.id_participante')
+      .where('p.id_participante=:participantId AND p.id_visita=:visitId')
+      .setLock('pessimistic_write', undefined, ['p'])
+      .setParameters({ participantId, visitId })
+      .getRawMany<
+        CreateFindParticipanteNextRow & {
+          status: string;
+          accountStatus: string | null;
+        }
+      >();
+    if (!row) throw new NotFoundException('Participación no encontrada.');
+    if (row.status !== 'approved' || row.accountStatus !== 'open') return [];
+    return [{ id: row.id, day: row.day }];
   }
 
   async createDelivery(
@@ -170,9 +273,7 @@ export class OrdersService {
     client: ClientIdentity,
     key?: string,
   ) {
-    const ids = dto.items.map((item) => item.productId.toLowerCase());
-    if (new Set(ids).size !== ids.length)
-      throw new BadRequestException('No se admiten productos repetidos.');
+    const ids = this.productIds(dto);
     const actor = client.guestSessionId
       ? { guestSessionId: client.guestSessionId }
       : { userId: client.userId };
@@ -307,6 +408,7 @@ export class OrdersService {
     day: string,
     ids: string[],
     dto: CreateOrderDto,
+    includeHidden = false,
   ) {
     const products: Array<{
       id: string;
@@ -314,6 +416,7 @@ export class OrdersService {
       tracks: boolean;
     }> = await this.inventoryOperations.lockAvailableProducts(m, {
       productIds: ids,
+      includeHidden,
     });
     if (products.length !== ids.length)
       throw new ConflictException('Uno o más productos no están disponibles.');
@@ -456,6 +559,7 @@ export class OrdersService {
       id: string;
       userId: string | null;
       guestSessionId: string | null;
+      byStaff: boolean;
     },
   ): Promise<CreateInsertPedidoRow[]> {
     const settings = await manager
@@ -471,8 +575,11 @@ export class OrdersService {
         id_cuenta: input.id,
         actor_usuario: input.userId,
         actor_sesion_cliente: input.guestSessionId,
-        editable_hasta: () =>
-          'clock_timestamp()+make_interval(secs => :seconds)',
+        creado_por_personal: input.byStaff,
+        // Staff-taken orders are not client-editable; staff edits them while received.
+        editable_hasta: input.byStaff
+          ? null
+          : () => 'clock_timestamp()+make_interval(secs => :seconds)',
       })
       .setParameter('seconds', settings.edicion_local_seg)
       .returning('id_pedido AS id')
