@@ -2,18 +2,23 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type EntityManager, Repository } from 'typeorm';
 import { ConsumptionAccount } from '../accounts/entities/consumption-account.entity.js';
+import { CancellationRequest } from '../cancellations/entities/cancellation-request.entity.js';
 import { Product } from '../catalog/entities/product.entity.js';
 import { OrderItem } from '../orders/entities/order-item.entity.js';
 import { OrderVersion } from '../orders/entities/order-version.entity.js';
 import { Order } from '../orders/entities/order.entity.js';
 import { Participant } from '../participants/entities/participant.entity.js';
+import { Payment } from '../payments/entities/payment.entity.js';
+import { Settlement } from '../settlements/entities/settlement.entity.js';
 import { RestaurantTable } from '../tables/entities/restaurant-table.entity.js';
 import { TableVisit } from '../visits/entities/table-visit.entity.js';
 import {
   type AccountBalanceRow,
+  type FloorCancellationRequestRow,
   type FloorOrderItemRow,
   type FloorOrderRow,
   type FloorParticipantRow,
+  type FloorPendingTransferRow,
   type FloorTableRow,
   type VisitCountRow,
 } from './types/floor.types.js';
@@ -87,11 +92,14 @@ export class FloorService {
     };
     if (!table.visitId) return { ...base, status: 'free', visit: null };
     const visitId = table.visitId;
-    const [participants, orders, accounts] = await Promise.all([
-      this.findParticipants(m, visitId),
-      this.findOrders(m, visitId),
-      this.accountBalances(m, [visitId]),
-    ]);
+    const [participants, orders, accounts, transfers, cancellations] =
+      await Promise.all([
+        this.findParticipants(m, visitId),
+        this.findOrders(m, visitId),
+        this.accountBalances(m, [visitId]),
+        this.findPendingTransfers(m, visitId),
+        this.findCancellationRequests(m, visitId),
+      ]);
     const items = orders.length
       ? await this.findOrderItems(
           m,
@@ -121,6 +129,8 @@ export class FloorService {
           billRequestedAt: account.billRequestedAt,
           status: account.status,
         })),
+        pendingTransfers: transfers,
+        cancellationRequests: cancellations,
       },
     };
   }
@@ -162,14 +172,19 @@ export class FloorService {
     m: EntityManager,
     visitIds: string[],
   ): Promise<VisitCountRow[]> {
-    return m
-      .getRepository(Order)
-      .createQueryBuilder('o')
-      .select(['o.id_visita AS "visitId"', 'count(*)::int AS count'])
-      .where("o.id_visita=ANY(:visitIds::uuid[]) AND o.estado='submitted'")
-      .groupBy('o.id_visita')
-      .setParameters({ visitIds })
-      .getRawMany<VisitCountRow>();
+    return (
+      m
+        .getRepository(Order)
+        .createQueryBuilder('o')
+        .select(['o.id_visita AS "visitId"', 'count(*)::int AS count'])
+        // Orders the waiter took himself are born confirmed and need no attention.
+        .where(
+          "o.id_visita=ANY(:visitIds::uuid[]) AND o.estado='submitted' AND NOT o.creado_por_personal",
+        )
+        .groupBy('o.id_visita')
+        .setParameters({ visitIds })
+        .getRawMany<VisitCountRow>()
+    );
   }
 
   /** Same balance rules as AccountsService: active consumption minus settled settlement lines. */
@@ -254,6 +269,54 @@ export class FloorService {
       .addOrderBy('o.id_pedido', 'ASC')
       .setParameters({ visitId })
       .getRawMany<FloorOrderRow>();
+  }
+
+  private findPendingTransfers(
+    m: EntityManager,
+    visitId: string,
+  ): Promise<FloorPendingTransferRow[]> {
+    return m
+      .getRepository(Payment)
+      .createQueryBuilder('pg')
+      .select([
+        'pg.id_pago AS "paymentId"',
+        'l.id_cuenta AS "accountId"',
+        'pg.importe_ctvs::float8 AS "amountCents"',
+        'pg.creado_en AS "submittedAt"',
+      ])
+      .innerJoin(Settlement, 'l', 'l.id_liquidacion=pg.id_liquidacion')
+      .innerJoin(ConsumptionAccount, 'c', 'c.id_cuenta=l.id_cuenta')
+      .innerJoin(Participant, 'p', 'p.id_participante=c.id_participante')
+      .where(
+        "p.id_visita=:visitId AND pg.metodo='transfer' AND pg.estado='pendingVerification'",
+      )
+      .orderBy('pg.creado_en', 'ASC')
+      .addOrderBy('pg.id_pago', 'ASC')
+      .setParameters({ visitId })
+      .getRawMany<FloorPendingTransferRow>();
+  }
+
+  private findCancellationRequests(
+    m: EntityManager,
+    visitId: string,
+  ): Promise<FloorCancellationRequestRow[]> {
+    return m
+      .getRepository(CancellationRequest)
+      .createQueryBuilder('s')
+      .select([
+        's.id_solicitud AS id',
+        's.id_pedido AS "orderId"',
+        's.motivo AS reason',
+        's.creada_en AS "requestedAt"',
+      ])
+      .innerJoin(Order, 'o', 'o.id_pedido=s.id_pedido')
+      .where(
+        "o.id_visita=:visitId AND s.estado='pending' AND s.solicitada_cliente",
+      )
+      .orderBy('s.creada_en', 'ASC')
+      .addOrderBy('s.id_solicitud', 'ASC')
+      .setParameters({ visitId })
+      .getRawMany<FloorCancellationRequestRow>();
   }
 
   private findOrderItems(

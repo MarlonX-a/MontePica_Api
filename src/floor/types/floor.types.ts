@@ -55,3 +55,17 @@ export interface FloorOrderRow {
   currency: string;
   createdByStaff: boolean;
 }
+
+export interface FloorPendingTransferRow {
+  paymentId: string;
+  accountId: string;
+  amountCents: number;
+  submittedAt: Date;
+}
+
+export interface FloorCancellationRequestRow {
+  id: string;
+  orderId: string;
+  reason: string;
+  requestedAt: Date;
+}

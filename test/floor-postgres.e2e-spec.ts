@@ -392,6 +392,206 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         );
       });
 
+      it('does not count orders the waiter took himself as attention', async () => {
+        const table = await scenario.createTable('F8');
+        const visitId = await scenario.openVisit(table);
+        const nora = await ctx.createClient('Nora');
+        const { participantId } = await scenario.seatClient(
+          visitId,
+          nora,
+          'Nora',
+        );
+        const water = await scenario.createProduct({
+          name: 'Agua',
+          priceCents: 100,
+          visibleInMenu: false,
+        });
+        const coffee = await scenario.createProduct({
+          name: 'Café',
+          priceCents: 200,
+        });
+        const tableItem = async () =>
+          (await floor().expect(200)).body.items.find(
+            (item: { tableId: string }) => item.tableId === table,
+          );
+
+        await request(ctx.http())
+          .post(`/api/v1/admin/visits/${visitId}/orders`)
+          .set('Authorization', ctx.auth(ctx.tokens.worker))
+          .set('Idempotency-Key', key('staff-order'))
+          .send({ participantId, items: [{ productId: water, quantity: 2 }] })
+          .expect(201);
+        expect(await tableItem()).toMatchObject({
+          needsAttention: false,
+          attention: {
+            pendingParticipants: 0,
+            pendingOrders: 0,
+            billRequested: false,
+          },
+          totalCents: 200,
+        });
+
+        await scenario.clientOrder(visitId, nora, [
+          { productId: coffee, quantity: 1 },
+        ]);
+        expect(await tableItem()).toMatchObject({
+          needsAttention: true,
+          attention: { pendingOrders: 1 },
+          totalCents: 400,
+        });
+      });
+
+      it('shows pending transfers and client cancellation requests, which the waiter decides', async () => {
+        const table = await scenario.createTable('F9');
+        const visitId = await scenario.openVisit(table);
+        const olga = await ctx.createClient('Olga');
+        const raul = await ctx.createClient('Raúl');
+        await scenario.seatClient(visitId, olga, 'Olga');
+        const raulSeat = await scenario.seatClient(visitId, raul, 'Raúl');
+        const fish = await scenario.createProduct({
+          name: 'Corvina',
+          priceCents: 1200,
+          stock: 3,
+        });
+        const cancelled = await scenario.clientOrder(visitId, olga, [
+          { productId: fish, quantity: 1 },
+        ]);
+        await scenario.advance(cancelled.id, ['start-preparation']);
+        const cancellation = await request(ctx.http())
+          .post(`/api/v1/me/orders/${cancelled.id}/cancellation-requests`)
+          .set('Authorization', ctx.auth(olga.token))
+          .set('Idempotency-Key', key('cancel-request'))
+          .send({ expectedVersion: 1, reason: 'Se demora mucho' })
+          .expect(201);
+        const paid = await scenario.clientOrder(visitId, raul, [
+          { productId: fish, quantity: 1 },
+        ]);
+        await scenario.advance(paid.id, [
+          'start-preparation',
+          'ready',
+          'deliver',
+        ]);
+        const settlement = await scenario.settle(raulSeat.accountId);
+        const transfer = await request(ctx.http())
+          .post(`/api/v1/me/settlements/${settlement.id}/transfer-payments`)
+          .set('Authorization', ctx.auth(raul.token))
+          .set('Idempotency-Key', key('transfer'))
+          .attach('file', Buffer.from('%PDF-1.7 comprobante'), {
+            filename: 'comprobante.pdf',
+            contentType: 'application/pdf',
+          })
+          .expect(201);
+
+        const visit = (await tableDetail(table).expect(200)).body.visit;
+
+        expect(visit.pendingTransfers).toEqual([
+          {
+            paymentId: transfer.body.id,
+            accountId: raulSeat.accountId,
+            amountCents: 1200,
+            submittedAt: expect.any(String),
+          },
+        ]);
+        expect(visit.cancellationRequests).toEqual([
+          {
+            id: cancellation.body.id,
+            orderId: cancelled.id,
+            reason: 'Se demora mucho',
+            requestedAt: expect.any(String),
+          },
+        ]);
+
+        await request(ctx.http())
+          .post(
+            `/api/v1/admin/cancellation-requests/${cancellation.body.id}/approve`,
+          )
+          .set('Authorization', ctx.auth(ctx.tokens.worker))
+          .set('Idempotency-Key', key('approve-cancel'))
+          .send({})
+          .expect(200);
+        const after = (await tableDetail(table).expect(200)).body.visit;
+        expect(after.cancellationRequests).toEqual([]);
+        expect(
+          after.orders.find((o: { id: string }) => o.id === cancelled.id)
+            .status,
+        ).toBe('cancelled');
+      });
+
+      it('keeps delivery cancellation decisions with the administrator', async () => {
+        const client = await ctx.createClient('Domicilio');
+        const settings = await request(ctx.http())
+          .put('/api/v1/admin/delivery/settings')
+          .set('Authorization', ctx.auth(ctx.tokens.admin))
+          .set('Idempotency-Key', key('delivery-settings'))
+          .send({
+            enabled: true,
+            coverageDescription: 'Centro',
+            shippingFeeCents: 0,
+          })
+          .expect(200);
+        const coverage = await request(ctx.http())
+          .post('/api/v1/me/delivery-requests')
+          .set('Authorization', ctx.auth(client.token))
+          .set('Idempotency-Key', key('coverage'))
+          .send({
+            configurationVersion: settings.body.version,
+            recipientName: 'Cliente',
+            phone: '0991234567',
+            address: 'Calle 1',
+          })
+          .expect(201);
+        await request(ctx.http())
+          .post(`/api/v1/admin/delivery-requests/${coverage.body.id}/approve`)
+          .set('Authorization', ctx.auth(ctx.tokens.worker))
+          .set('Idempotency-Key', key('coverage-approve'))
+          .send({})
+          .expect(200);
+        const product = await scenario.createProduct({
+          name: 'Encocado',
+          priceCents: 1500,
+        });
+        const order = await request(ctx.http())
+          .post(`/api/v1/me/delivery-requests/${coverage.body.id}/orders`)
+          .set('Authorization', ctx.auth(client.token))
+          .set('Idempotency-Key', key('delivery-order'))
+          .send({ items: [{ productId: product, quantity: 1 }] })
+          .expect(201);
+        const proof = await request(ctx.http())
+          .post(
+            `/api/v1/me/settlements/${order.body.settlement.id}/transfer-payments`,
+          )
+          .set('Authorization', ctx.auth(client.token))
+          .set('Idempotency-Key', key('delivery-proof'))
+          .attach('file', Buffer.from('%PDF-1.7 comprobante'), {
+            filename: 'comprobante.pdf',
+            contentType: 'application/pdf',
+          })
+          .expect(201);
+        await request(ctx.http())
+          .post(`/api/v1/admin/payments/${proof.body.id}/confirm`)
+          .set('Authorization', ctx.auth(ctx.tokens.worker))
+          .set('Idempotency-Key', key('delivery-confirm'))
+          .send({ bankOperationReference: `REF-${keys}` })
+          .expect(200);
+        const cancellation = await request(ctx.http())
+          .post(`/api/v1/me/orders/${order.body.id}/cancellation-requests`)
+          .set('Authorization', ctx.auth(client.token))
+          .set('Idempotency-Key', key('delivery-cancel'))
+          .send({ expectedVersion: 1, reason: 'Ya no lo necesito' })
+          .expect(201);
+        const approve = (token: string) =>
+          request(ctx.http())
+            .post(
+              `/api/v1/admin/cancellation-requests/${cancellation.body.id}/approve`,
+            )
+            .set('Authorization', ctx.auth(token))
+            .set('Idempotency-Key', key('delivery-approve'))
+            .send({});
+
+        await approve(ctx.tokens.worker).expect(403);
+        await approve(ctx.tokens.admin).expect(200);
+      });
+
       it('shows a free table without visit and protects the routes', async () => {
         const table = await scenario.createTable('F7');
         const client = await ctx.createClient('Curioso');
