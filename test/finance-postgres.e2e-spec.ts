@@ -53,6 +53,7 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
     const databaseName = `mp_finance_test_${randomUUID().replaceAll('-', '')}`;
     const tokens: Record<string, string> = {};
     const users: Record<string, string> = {};
+    let clientId: string;
     const http = () => app.getHttpServer();
     const auth = (token: string) => `Bearer ${token}`;
 
@@ -150,10 +151,13 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           `INSERT INTO perfil (id_usuario,nombres) VALUES ($1,$2)`,
           [user.id_usuario, `Usuario ${role}`],
         );
-        if (role === 'client')
-          await db.query(`INSERT INTO cliente (id_usuario) VALUES ($1)`, [
-            user.id_usuario,
-          ]);
+        if (role === 'client') {
+          const [client] = await db.query(
+            `INSERT INTO cliente (id_usuario) VALUES ($1) RETURNING id_cliente`,
+            [user.id_usuario],
+          );
+          clientId = client.id_cliente;
+        }
         const [session] = await db.query(
           `INSERT INTO sesion_usuario (id_usuario,refresh_hash,expira_en) VALUES ($1,$2,now()+interval '1 day') RETURNING id_sesion_usuario`,
           [user.id_usuario, hashAccessSecret(randomUUID())],
@@ -207,6 +211,10 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         .set('Authorization', auth(token))
         .set('Idempotency-Key', key)
         .send(body);
+    const summary = (query: string, token = tokens.admin) =>
+      request(http())
+        .get(`/api/v1/admin/finance/summary?${query}`)
+        .set('Authorization', auth(token));
     const messageOf = (body: { message: string | string[] }) =>
       [body.message].flat().join(' ');
 
@@ -503,6 +511,9 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           undefined,
           tokens[role],
         ).expect(403);
+        await summary('from=2026-03-02&to=2026-03-10', tokens[role]).expect(
+          403,
+        );
       });
 
       it('returns 401 without a token', async () => {
@@ -516,6 +527,439 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
           .post(`/api/v1/admin/expenses/${randomUUID()}/void`)
           .send({ reason: 'x' })
           .expect(401);
+        await request(http())
+          .get('/api/v1/admin/finance/summary?from=2026-03-02&to=2026-03-10')
+          .expect(401);
+      });
+    });
+
+    describe('summary', () => {
+      let cajaId: string;
+      let accountId: string;
+      const days: Record<string, string> = {};
+      let productCounter = 0;
+      let referenceCounter = 0;
+
+      async function operatingDay(date: string) {
+        const [day] = await db.query(
+          `INSERT INTO jornada_operativa (fecha_operativa,abierta_por,estado) VALUES ($1,$2,'open') RETURNING id_jornada`,
+          [date, users.admin],
+        );
+        days[date] = day.id_jornada;
+        return day.id_jornada as string;
+      }
+
+      async function settlement(amount: number, resolution: string) {
+        const [row] = await db.query(
+          `INSERT INTO liquidacion (id_cuenta,id_caja,estado,productos_ctvs,envio_ctvs,total_ctvs,creada_por,cerrada_en,cerrada_por,resolucion)
+           VALUES ($1,$2,'settled',$3,0,$3,$4,now(),$4,$5) RETURNING id_liquidacion`,
+          [accountId, cajaId, amount, users.worker, resolution],
+        );
+        return row.id_liquidacion as string;
+      }
+
+      async function cashPayment(amount: number, at: string) {
+        const settlementId = await settlement(amount, 'cash');
+        const [row] = await db.query(
+          `INSERT INTO pago (id_liquidacion,metodo,estado,importe_ctvs,recibido_ctvs,cambio_ctvs,registrado_usuario,creado_en)
+           VALUES ($1,'cash','confirmed',$2,$2,0,$3,$4) RETURNING id_pago`,
+          [settlementId, amount, users.worker, at],
+        );
+        return row.id_pago as string;
+      }
+
+      async function transferPayment(
+        amount: number,
+        submittedAt: string,
+        decision: { status: 'confirmed' | 'rejected'; at: string } | null,
+      ) {
+        const settlementId = await settlement(amount, 'transfer');
+        const [row] = await db.query(
+          `INSERT INTO pago (id_liquidacion,metodo,estado,importe_ctvs,registrado_usuario,pagador_cliente,creado_en,
+             verificado_por,verificado_en,operacion_bancaria_confirmada,motivo_rechazo)
+           VALUES ($1,'transfer',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id_pago`,
+          [
+            settlementId,
+            decision?.status ?? 'pendingVerification',
+            amount,
+            users.worker,
+            clientId,
+            submittedAt,
+            decision ? users.admin : null,
+            decision?.at ?? null,
+            decision?.status === 'confirmed'
+              ? `OP-${++referenceCounter}`
+              : null,
+            decision?.status === 'rejected' ? 'Comprobante ilegible' : null,
+          ],
+        );
+        return row.id_pago as string;
+      }
+
+      async function order(
+        dayId: string,
+        status: string,
+        items: Array<{ name: string; quantity: number; priceCents: number }>,
+      ) {
+        const [orderRow] = await db.query(
+          `INSERT INTO pedido (id_jornada,id_cuenta,actor_usuario,modalidad,estado)
+           VALUES ($1,$2,$3,'delivery',$4) RETURNING id_pedido`,
+          [dayId, accountId, users.worker, status],
+        );
+        const total = items.reduce(
+          (sum, item) => sum + item.quantity * item.priceCents,
+          0,
+        );
+        const [version] = await db.query(
+          `INSERT INTO version_pedido (id_pedido,numero,estado,total_productos_ctvs) VALUES ($1,1,'current',$2) RETURNING id_version`,
+          [orderRow.id_pedido, total],
+        );
+        await forEachSequential(items, async (item) => {
+          const productId = await product(item.name, item.priceCents);
+          await db.query(
+            `INSERT INTO detalle_pedido (id_version,id_producto,cantidad,precio_unitario_ctvs,controla_stock_snapshot)
+             VALUES ($1,$2,$3,$4,false)`,
+            [version.id_version, productId, item.quantity, item.priceCents],
+          );
+        });
+        return {
+          orderId: orderRow.id_pedido as string,
+          versionId: version.id_version as string,
+        };
+      }
+
+      const products: Record<string, string> = {};
+      async function product(name: string, priceCents: number) {
+        if (products[name]) return products[name];
+        const [category] = await db.query(
+          `INSERT INTO categoria(nombre,nombre_normalizado) VALUES ($1,$1) RETURNING id_categoria`,
+          [`finanzas ${++productCounter}`],
+        );
+        const [row] = await db.query(
+          `INSERT INTO producto(id_categoria,sku,nombre,precio_ctvs,controla_inventario) VALUES ($1,$2,$3,$4,false) RETURNING id_producto`,
+          [category.id_categoria, `fin-${productCounter}`, name, priceCents],
+        );
+        products[name] = row.id_producto;
+        return row.id_producto as string;
+      }
+
+      async function completedRefund(
+        paymentId: string,
+        amount: number,
+        executedAt: string,
+      ) {
+        const { orderId, versionId } = await order(
+          days['2026-03-02'],
+          'cancelled',
+          [{ name: 'Producto devuelto', quantity: 1, priceCents: amount }],
+        );
+        const [cancellation] = await db.query(
+          `INSERT INTO solicitud_cancelacion (id_pedido,id_version,estado_pedido,estado,motivo,actor_usuario,decidida_por,decidida_en)
+           VALUES ($1,$2,'preparing','approved','Cliente canceló',$3,$4,$5) RETURNING id_solicitud`,
+          [orderId, versionId, users.worker, users.admin, executedAt],
+        );
+        await db.query(
+          `INSERT INTO devolucion (id_solicitud,id_pago,id_pedido,importe_ctvs,estado,autorizada_por,metodo,ejecutada_por,ejecutada_en,referencia_bancaria)
+           VALUES ($1,$2,$3,$4,'completed',$5,'transfer',$5,$6,$7)`,
+          [
+            cancellation.id_solicitud,
+            paymentId,
+            orderId,
+            amount,
+            users.admin,
+            executedAt,
+            `DEV-${++referenceCounter}`,
+          ],
+        );
+      }
+
+      beforeAll(async () => {
+        await forEachSequential(
+          ['2026-02-25', '2026-03-02', '2026-03-04', '2026-03-10'],
+          (date) => operatingDay(date),
+        );
+        const [caja] = await db.query(
+          `INSERT INTO caja (id_jornada,monto_inicial_ctvs,abierta_por) VALUES ($1,0,$2) RETURNING id_caja`,
+          [days['2026-03-02'], users.admin],
+        );
+        cajaId = caja.id_caja;
+        const [account] = await db.query(
+          `INSERT INTO cuenta_consumo (id_cliente,id_participante,id_jornada,modalidad) VALUES ($1,NULL,$2,'delivery') RETURNING id_cuenta`,
+          [clientId, days['2026-03-02']],
+        );
+        accountId = account.id_cuenta;
+
+        // February: a late-night cash payment that is still Feb 28 in Guayaquil (UTC already March 1).
+        await cashPayment(600, '2026-02-28T23:00:00-05:00');
+        // Monday 2026-03-02.
+        await cashPayment(1000, '2026-03-02T23:30:00-05:00');
+        const transferA = await transferPayment(
+          2500,
+          '2026-03-01T20:00:00-05:00',
+          {
+            status: 'confirmed',
+            at: '2026-03-02T09:00:00-05:00',
+          },
+        );
+        await transferPayment(9999, '2026-03-02T10:00:00-05:00', null);
+        await transferPayment(8888, '2026-03-02T11:00:00-05:00', {
+          status: 'rejected',
+          at: '2026-03-02T12:00:00-05:00',
+        });
+        // Wednesday 2026-03-04.
+        await cashPayment(2000, '2026-03-04T12:00:00-05:00');
+        // 21:00 local is already March 5 in UTC.
+        await completedRefund(transferA, 500, '2026-03-04T21:00:00-05:00');
+        // Tuesday 2026-03-10 (next ISO week).
+        await transferPayment(4000, '2026-03-10T08:00:00-05:00', {
+          status: 'confirmed',
+          at: '2026-03-10T10:00:00-05:00',
+        });
+        // Just after the range: 00:30 local on March 11 (05:30 UTC).
+        await cashPayment(7777, '2026-03-11T00:30:00-05:00');
+
+        await forEachSequential(
+          [
+            { category: 'arriendo', amountCents: 5000, date: '2026-02-25' },
+            { category: 'insumos', amountCents: 300, date: '2026-03-02' },
+            { category: 'sueldos', amountCents: 1200, date: '2026-03-04' },
+            { category: 'servicios', amountCents: 800, date: '2026-03-10' },
+          ],
+          async (body) => {
+            await createExpense(body).expect(201);
+          },
+        );
+        const voidable = await createExpense({
+          category: 'otros',
+          amountCents: 700,
+          date: '2026-03-04',
+        }).expect(201);
+        await voidExpense(voidable.body.id, {
+          reason: 'Error de registro',
+        }).expect(200);
+
+        const edited = await order(days['2026-03-02'], 'delivered', [
+          { name: 'Ceviche', quantity: 2, priceCents: 1000 },
+          { name: 'Chifles', quantity: 1, priceCents: 500 },
+        ]);
+        // A replaced version of the same order must not count as sold.
+        const [replaced] = await db.query(
+          `INSERT INTO version_pedido (id_pedido,numero,estado,total_productos_ctvs) VALUES ($1,2,'superseded',18000) RETURNING id_version`,
+          [edited.orderId],
+        );
+        await db.query(
+          `INSERT INTO detalle_pedido (id_version,id_producto,cantidad,precio_unitario_ctvs,controla_stock_snapshot) VALUES ($1,$2,9,2000,false)`,
+          [replaced.id_version, await product('Pulpo', 2000)],
+        );
+        await order(days['2026-03-04'], 'delivered', [
+          { name: 'Ceviche', quantity: 1, priceCents: 1000 },
+          { name: 'Encebollado', quantity: 3, priceCents: 700 },
+          { name: 'Limonada', quantity: 1, priceCents: 300 },
+          { name: 'Cola', quantity: 1, priceCents: 200 },
+          { name: 'Agua', quantity: 1, priceCents: 100 },
+        ]);
+        await order(days['2026-03-04'], 'ready', [
+          { name: 'Langosta', quantity: 5, priceCents: 9000 },
+        ]);
+        await order(days['2026-02-25'], 'delivered', [
+          { name: 'Agua', quantity: 50, priceCents: 100 },
+        ]);
+      }, 30000);
+
+      it('computes totals, daily series, categories and top products', async () => {
+        const response = await summary(
+          'from=2026-03-02&to=2026-03-10&groupBy=day',
+        ).expect(200);
+        expect(response.body.from).toBe('2026-03-02');
+        expect(response.body.to).toBe('2026-03-10');
+        expect(response.body.currency).toBe('USD');
+        expect(response.body.groupBy).toBe('day');
+        expect(response.body.totals).toEqual({
+          incomeCents: 9000,
+          cashIncomeCents: 3000,
+          transferIncomeCents: 6500,
+          refundsCents: 500,
+          expensesCents: 2300,
+          netCents: 6700,
+          ordersCount: 2,
+        });
+        expect(response.body.series).toHaveLength(9);
+        const byPeriod = Object.fromEntries(
+          response.body.series.map(
+            (point: { period: string }) => [point.period, point] as const,
+          ),
+        );
+        expect(byPeriod['2026-03-02']).toEqual({
+          period: '2026-03-02',
+          incomeCents: 3500,
+          expensesCents: 300,
+          netCents: 3200,
+        });
+        expect(byPeriod['2026-03-03']).toEqual({
+          period: '2026-03-03',
+          incomeCents: 0,
+          expensesCents: 0,
+          netCents: 0,
+        });
+        expect(byPeriod['2026-03-04']).toEqual({
+          period: '2026-03-04',
+          incomeCents: 1500,
+          expensesCents: 1200,
+          netCents: 300,
+        });
+        expect(byPeriod['2026-03-10']).toEqual({
+          period: '2026-03-10',
+          incomeCents: 4000,
+          expensesCents: 800,
+          netCents: 3200,
+        });
+        expect(response.body.expensesByCategory).toEqual([
+          { category: 'sueldos', amountCents: 1200 },
+          { category: 'servicios', amountCents: 800 },
+          { category: 'insumos', amountCents: 300 },
+        ]);
+        expect(response.body.topProducts).toEqual([
+          {
+            productId: products.Ceviche,
+            name: 'Ceviche',
+            quantity: 3,
+            revenueCents: 3000,
+          },
+          {
+            productId: products.Encebollado,
+            name: 'Encebollado',
+            quantity: 3,
+            revenueCents: 2100,
+          },
+          {
+            productId: products.Chifles,
+            name: 'Chifles',
+            quantity: 1,
+            revenueCents: 500,
+          },
+          {
+            productId: products.Limonada,
+            name: 'Limonada',
+            quantity: 1,
+            revenueCents: 300,
+          },
+          {
+            productId: products.Cola,
+            name: 'Cola',
+            quantity: 1,
+            revenueCents: 200,
+          },
+        ]);
+      });
+
+      it('defaults to daily buckets', async () => {
+        const response = await summary('from=2026-03-02&to=2026-03-03').expect(
+          200,
+        );
+        expect(response.body.groupBy).toBe('day');
+        expect(
+          response.body.series.map((p: { period: string }) => p.period),
+        ).toEqual(['2026-03-02', '2026-03-03']);
+      });
+
+      it('groups by ISO week starting on Monday', async () => {
+        const response = await summary(
+          'from=2026-03-02&to=2026-03-10&groupBy=week',
+        ).expect(200);
+        expect(response.body.series).toEqual([
+          {
+            period: '2026-03-02',
+            incomeCents: 5000,
+            expensesCents: 1500,
+            netCents: 3500,
+          },
+          {
+            period: '2026-03-09',
+            incomeCents: 4000,
+            expensesCents: 800,
+            netCents: 3200,
+          },
+        ]);
+      });
+
+      it('groups by month using the business time zone', async () => {
+        const response = await summary(
+          'from=2026-02-01&to=2026-03-31&groupBy=month',
+        ).expect(200);
+        expect(response.body.series).toEqual([
+          {
+            period: '2026-02-01',
+            incomeCents: 600,
+            expensesCents: 5000,
+            netCents: -4400,
+          },
+          {
+            period: '2026-03-01',
+            incomeCents: 16777,
+            expensesCents: 2300,
+            netCents: 14477,
+          },
+        ]);
+        expect(response.body.totals).toMatchObject({
+          incomeCents: 17377,
+          expensesCents: 7300,
+          netCents: 10077,
+          ordersCount: 3,
+        });
+        expect(response.body.topProducts[0]).toMatchObject({
+          name: 'Agua',
+          quantity: 51,
+          revenueCents: 5100,
+        });
+      });
+
+      it('returns zeroed totals for an empty range', async () => {
+        const response = await summary('from=2025-06-01&to=2025-06-01').expect(
+          200,
+        );
+        expect(response.body.totals).toEqual({
+          incomeCents: 0,
+          cashIncomeCents: 0,
+          transferIncomeCents: 0,
+          refundsCents: 0,
+          expensesCents: 0,
+          netCents: 0,
+          ordersCount: 0,
+        });
+        expect(response.body.series).toEqual([
+          {
+            period: '2025-06-01',
+            incomeCents: 0,
+            expensesCents: 0,
+            netCents: 0,
+          },
+        ]);
+        expect(response.body.expensesByCategory).toEqual([]);
+        expect(response.body.topProducts).toEqual([]);
+      });
+
+      it.each([
+        [
+          'from=2026-03-10&to=2026-03-02',
+          'La fecha inicial no puede ser posterior a la fecha final.',
+        ],
+        [
+          'from=2025-01-01&to=2026-01-02',
+          'El rango no puede superar 366 días.',
+        ],
+        ['to=2026-03-10', 'from'],
+        ['from=2026-03-02', 'to'],
+        ['from=2026-02-30&to=2026-03-02', 'from'],
+        ['from=2026-03-02&to=2026-03-10&groupBy=year', 'groupBy'],
+      ])('rejects invalid range %s', async (query, hint) => {
+        const response = await summary(query).expect(400);
+        expect(messageOf(response.body)).toContain(hint);
+      });
+
+      it('accepts a range of exactly 366 days', async () => {
+        await summary('from=2024-01-01&to=2024-12-31&groupBy=month').expect(
+          200,
+        );
       });
     });
   },
