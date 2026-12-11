@@ -14,6 +14,7 @@ import { Client } from '../common/identity/entities/client.entity.js';
 import { DeliveryDetails } from '../delivery/entities/delivery-details.entity.js';
 import { DeliveryRequest } from '../delivery/entities/delivery-request.entity.js';
 import { DeliverySettings } from '../delivery/entities/delivery-settings.entity.js';
+import { Expense } from '../finance/entities/expense.entity.js';
 import { GuestSession } from '../guest-sessions/entities/guest-session.entity.js';
 import { DailyInventory } from '../inventory/entities/daily-inventory.entity.js';
 import { InventoryMovement } from '../inventory/entities/inventory-movement.entity.js';
@@ -102,4 +103,5 @@ export const databaseEntities = [
   CashClosure,
   OperatingDayClosure,
   ExceptionalDayOpening,
+  Expense,
 ];

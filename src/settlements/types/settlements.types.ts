@@ -18,6 +18,7 @@ export interface AccountFindCuentaConsumoRow {
   status: string;
   createdAt: Date;
   closedAt: Date;
+  billRequestedAt: Date | null;
   items?: AccountFindAsignacionConsumoRow[];
   totalCents?: number;
   productsCents?: number;

@@ -6,6 +6,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
 import { AuditService } from '../common/audit/audit.service.js';
+import { type TableActor } from '../common/audit/table-audit.js';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
 import { hashAccessSecret } from '../guest-sessions/guest-sessions.service.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
@@ -21,6 +22,11 @@ import {
   OpenVisitInsertVisitaMesaRow,
 } from '../tables/types/tables.types.js';
 import { TableVisit } from './entities/table-visit.entity.js';
+import {
+  IssueQrFindMesaRow,
+  ReleaseVisitUpdateVisitaMesaRow,
+  type VisitOrigin,
+} from './types/visits.types.js';
 
 @Injectable()
 export class VisitsService {
@@ -54,60 +60,135 @@ export class VisitsService {
         throw new ConflictException(
           'Cambió la fecha operativa; abre la jornada actual.',
         );
-      const existing = await this.openVisitFindVisitaMesa(manager, {
-        tableId,
-      });
-      if (existing.length)
+      const existing = await this.findOpenVisit(manager, tableId);
+      if (existing)
         throw new ConflictException('La mesa ya tiene una visita abierta.');
-      const [visit] = await this.openVisitInsertVisitaMesa(manager, {
-        tableId,
-        id: day.id,
-        actor,
-      });
-      await this.openVisitUpdateMesa(manager, { tableId });
-      await this.auditLog.append(
+      return this.insertVisit(
         manager,
+        { tableId, dayId: day.id, openedBy: actor, origin: 'staff' },
         { userId: actor },
-        'visita_mesa',
-        visit.id,
-        'visit.opened',
-        { tableId, operatingDayId: day.id },
       );
-      return visit;
     });
   }
 
-  issueQr(visitId: string, actor: string) {
+  /**
+   * Opens the visit a client request needs. The caller already holds the operational
+   * locks and validated the operating day and the table.
+   */
+  async openForClient(
+    manager: EntityManager,
+    input: { tableId: string; dayId: string },
+    actor: TableActor,
+  ): Promise<string> {
+    const visit = await this.insertVisit(
+      manager,
+      { ...input, openedBy: null, origin: 'client' },
+      actor,
+    );
+    return visit.id;
+  }
+
+  async findOpenVisit(
+    manager: EntityManager,
+    tableId: string,
+  ): Promise<string | undefined> {
+    const [row] = await this.openVisitFindVisitaMesa(manager, { tableId });
+    return row?.id_visita;
+  }
+
+  /** Generates the permanent table QR; the previous token stops working immediately. */
+  issueTableQr(tableId: string, actor: string) {
     return this.db.transaction(async (manager) => {
-      const timeZone =
-        await this.operationalContext.lockTableOperations(manager);
-      const table = await this.operationalContext.lockActiveVisit(
-        manager,
-        visitId,
-        timeZone,
-      );
+      await this.operationalContext.lockTableOperations(manager);
+      const [table] = await this.issueQrFindMesa(manager, { tableId });
+      if (!table) throw new NotFoundException('Mesa no encontrada.');
       const token = randomBytes(32).toString('base64url');
       const [row] = await this.issueQrUpdateMesa(manager, {
-        id: table.id,
+        id: tableId,
         token: hashAccessSecret(token),
       });
-      const cancelled = await this.issueQrUpdateParticipante(manager, {
-        visitId,
-      });
+      const visitId = await this.findOpenVisit(manager, tableId);
+      const cancelled = visitId
+        ? await this.issueQrUpdateParticipante(manager, { visitId })
+        : [];
       await this.auditLog.append(
         manager,
         { userId: actor },
-        'visita_mesa',
-        visitId,
-        'visit.qr_issued',
+        'mesa',
+        tableId,
+        'table.qr_issued',
         {
-          tableId: table.id,
           qrVersion: row.qrVersion,
-          cancelledParticipantIds: cancelled.map((p: { id: string }) => p.id),
+          visitId: visitId ?? null,
+          cancelledParticipantIds: cancelled.map((p) => p.id),
         },
       );
-      return { visitId, qrToken: token, qrVersion: row.qrVersion };
+      if (visitId)
+        await this.releaseIfAbandoned(
+          manager,
+          visitId,
+          { userId: actor },
+          actor,
+        );
+      return {
+        tableId,
+        tableCode: table.code,
+        qrToken: token,
+        qrVersion: row.qrVersion,
+      };
     });
+  }
+
+  /**
+   * Closes a visit that a client request opened once nobody is waiting or seated and it
+   * never had an account, so the table shows as free again. Staff-opened visits stay open.
+   */
+  async releaseIfAbandoned(
+    manager: EntityManager,
+    visitId: string,
+    actor: TableActor,
+    closedBy: string | null,
+  ): Promise<boolean> {
+    const [released] = await this.releaseVisitUpdateVisitaMesa(manager, {
+      visitId,
+      closedBy,
+    });
+    if (!released) return false;
+    await this.auditLog.append(
+      manager,
+      actor,
+      'visita_mesa',
+      visitId,
+      'visit.released',
+      { tableId: released.tableId, reason: 'no_active_participants' },
+    );
+    return true;
+  }
+
+  private async insertVisit(
+    manager: EntityManager,
+    input: {
+      tableId: string;
+      dayId: string;
+      openedBy: string | null;
+      origin: VisitOrigin;
+    },
+    actor: TableActor,
+  ): Promise<OpenVisitInsertVisitaMesaRow> {
+    const [visit] = await this.openVisitInsertVisitaMesa(manager, input);
+    await this.auditLog.append(
+      manager,
+      actor,
+      'visita_mesa',
+      visit.id,
+      'visit.opened',
+      {
+        tableId: input.tableId,
+        operatingDayId: input.dayId,
+        origin: input.origin,
+      },
+    );
+    return visit;
   }
 
   private openVisitFindJornadaOperativa(
@@ -170,7 +251,12 @@ export class VisitsService {
 
   private openVisitInsertVisitaMesa(
     manager: EntityManager,
-    input: { tableId: string; id: string; actor: string },
+    input: {
+      tableId: string;
+      dayId: string;
+      openedBy: string | null;
+      origin: VisitOrigin;
+    },
   ): Promise<OpenVisitInsertVisitaMesaRow[]> {
     return manager
       .getRepository(TableVisit)
@@ -179,8 +265,9 @@ export class VisitsService {
       .values([
         {
           id_mesa: input.tableId,
-          id_jornada: input.id,
-          abierta_por: input.actor,
+          id_jornada: input.dayId,
+          abierta_por: input.openedBy,
+          origen_apertura: input.origin,
         },
       ])
       .returning(
@@ -190,18 +277,18 @@ export class VisitsService {
       .then((result) => result.raw);
   }
 
-  private async openVisitUpdateMesa(
+  private issueQrFindMesa(
     manager: EntityManager,
     input: { tableId: string },
-  ): Promise<void> {
-    await manager
+  ): Promise<IssueQrFindMesaRow[]> {
+    return manager
       .getRepository(RestaurantTable)
-      .createQueryBuilder()
-      .update(RestaurantTable)
-      .set({ qr_hash: null })
+      .createQueryBuilder('mesa')
+      .select('"codigo" AS code')
       .where('"id_mesa"=:tableId')
+      .setLock('pessimistic_write', undefined, undefined)
       .setParameters({ tableId: input.tableId })
-      .execute();
+      .getRawMany<IssueQrFindMesaRow>();
   }
 
   private async issueQrUpdateMesa(
@@ -230,8 +317,37 @@ export class VisitsService {
       .createQueryBuilder()
       .update(Participant)
       .set({ estado: 'cancelled', finalizada_en: () => 'clock_timestamp()' })
-      .where('"id_visita"=:visitId AND "estado"=\'pending\'')
+      // Only QR-based requests depend on the renewed QR; manual ones await staff review.
+      .where(
+        '"id_visita"=:visitId AND "estado"=\'pending\' AND "qr_version_aprobada" IS NOT NULL',
+      )
       .returning('"id_participante" AS id')
+      .setParameters({ visitId: input.visitId })
+      .execute()
+      .then((result) => result.raw);
+    return rows;
+  }
+
+  private async releaseVisitUpdateVisitaMesa(
+    manager: EntityManager,
+    input: { visitId: string; closedBy: string | null },
+  ): Promise<ReleaseVisitUpdateVisitaMesaRow[]> {
+    const rows = await manager
+      .getRepository(TableVisit)
+      .createQueryBuilder()
+      .update(TableVisit)
+      .set({
+        estado: 'closed',
+        cerrada_en: () => 'clock_timestamp()',
+        cerrada_por: input.closedBy,
+      })
+      .where(
+        `"id_visita"=:visitId AND "estado"='open' AND "origen_apertura"='client'
+         AND NOT EXISTS (SELECT 1 FROM participante p WHERE p.id_visita=visita_mesa.id_visita AND p.estado IN ('pending','approved'))
+         AND NOT EXISTS (SELECT 1 FROM participante p JOIN cuenta_consumo c ON c.id_participante=p.id_participante WHERE p.id_visita=visita_mesa.id_visita)
+         AND NOT EXISTS (SELECT 1 FROM pedido o WHERE o.id_visita=visita_mesa.id_visita)`,
+      )
+      .returning('"id_visita" AS id,"id_mesa" AS "tableId"')
       .setParameters({ visitId: input.visitId })
       .execute()
       .then((result) => result.raw);

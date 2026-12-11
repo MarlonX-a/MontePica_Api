@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ConsumptionAccount } from '../accounts/entities/consumption-account.entity.js';
+import { Product } from '../catalog/entities/product.entity.js';
 import { DeliveryDetails } from '../delivery/entities/delivery-details.entity.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
 import { OperationsSettings } from '../operations/entities/operations-settings.entity.js';
@@ -119,6 +120,7 @@ export class OrdersQueryService {
         'v.observaciones AS notes',
         'v.total_productos_ctvs::float8 AS "totalCents"',
         "'USD' AS currency",
+        'o.creado_por_personal AS "createdByStaff"',
       ])
       .innerJoin(ConsumptionAccount, 'c', 'c.id_cuenta=o.id_cuenta')
       .leftJoin(Participant, 'p', 'p.id_participante=c.id_participante')
@@ -191,12 +193,14 @@ export class OrdersQueryService {
       .select([
         'd.id_detalle AS id',
         'd.id_producto AS "productId"',
+        'p.nombre AS "productName"',
         'd.cantidad AS quantity',
         'd.precio_unitario_ctvs AS "unitPriceCents"',
         '(d.cantidad::bigint*d.precio_unitario_ctvs)::float8 AS "subtotalCents"',
         'd.controla_stock_snapshot AS "tracksInventory"',
         'd.observaciones AS notes',
       ])
+      .innerJoin(Product, 'p', 'p.id_producto=d.id_producto')
       .where('d.id_version=:versionId')
       .addOrderBy('d.id_producto', 'ASC')
       .setParameters({ versionId: input.versionId })

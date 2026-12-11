@@ -40,7 +40,7 @@ export class VisitsController {
   @RequirePermission('visits.manage')
   @ApiOperation({
     operationId: 'TablesController_open',
-    summary: 'Abrir visita e invalidar QR anterior (visits.manage).',
+    summary: 'Abrir visita de una mesa libre (visits.manage).',
   })
   @ApiCreatedResponse({ type: OpenVisitDto })
   open(
@@ -50,18 +50,19 @@ export class VisitsController {
     return this.service.openVisit(id, actor.userId);
   }
 
-  @Post('visits/:id/qr')
-  @RequirePermission('visits.manage')
+  @Post('tables/:id/qr')
+  @RequirePermission('tables.manage')
   @ApiOperation({
     operationId: 'TablesController_qr',
-    summary:
-      'Emitir QR nuevo y cancelar solicitudes pendientes (visits.manage).',
+    summary: 'Generar o regenerar el QR permanente de la mesa (tables.manage).',
+    description:
+      'Devuelve el token una sola vez; solo se guarda su hash. Regenerar invalida el QR anterior y cancela las solicitudes pendientes hechas con él.',
   })
   @ApiCreatedResponse({ type: IssuedTableQrDto })
   qr(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUserContext() actor: AuthenticatedRequestContext,
   ) {
-    return this.service.issueQr(id, actor.userId);
+    return this.service.issueTableQr(id, actor.userId);
   }
 }

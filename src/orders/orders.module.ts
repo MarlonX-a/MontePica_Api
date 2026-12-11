@@ -7,10 +7,12 @@ import { IdempotencyModule } from '../common/idempotency/idempotency.module.js';
 import { ClientIdentityModule } from '../common/identity/client-identity.module.js';
 import { IdentityModule } from '../common/identity/identity.module.js';
 import { TransactionsModule } from '../common/transactions/transactions.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { ParticipantsModule } from '../participants/participants.module.js';
 import { PointsLedgerModule } from '../points/points-ledger.module.js';
 import { RedemptionReservationsModule } from '../redemptions/redemption-reservations.module.js';
 import { AdminOrdersController } from './admin-orders.controller.js';
+import { AdminVisitOrdersController } from './admin-visit-orders.controller.js';
 import { ClientOrdersController } from './client-orders.controller.js';
 import { Order } from './entities/order.entity.js';
 import { OrderInventoryModule } from './order-inventory.module.js';
@@ -32,9 +34,14 @@ import { OrdersService } from './orders.service.js';
     RedemptionReservationsModule,
     IdentityModule,
     AccountLifecycleModule,
+    NotificationsModule,
     TypeOrmModule.forFeature([Order]),
   ],
-  controllers: [AdminOrdersController, ClientOrdersController],
+  controllers: [
+    AdminOrdersController,
+    AdminVisitOrdersController,
+    ClientOrdersController,
+  ],
   providers: [
     OrdersEditingService,
     OrdersLifecycleService,

@@ -1,5 +1,6 @@
 export const participantColumns = `p."id_participante" AS id,p."id_visita" AS "visitId",p."id_cliente" AS "clientId",
- p."alias",p."estado" AS status,p."qr_version_aprobada" AS "requestedQrVersion",p."solicitada_en" AS "requestedAt",
+ p."alias",p."estado" AS status,p."qr_version_aprobada" AS "requestedQrVersion",
+ CASE WHEN p."qr_version_aprobada" IS NULL THEN 'manual' ELSE 'qr' END AS "accessMethod",(SELECT m."codigo" FROM "visita_mesa" vm JOIN "mesa" m ON m."id_mesa"=vm."id_mesa" WHERE vm."id_visita"=p."id_visita") AS "tableCode",p."solicitada_en" AS "requestedAt",
  p."aprobada_en" AS "approvedAt",p."finalizada_en" AS "finishedAt",p."motivo_rechazo" AS "rejectionReason",
  CASE WHEN c."id_cuenta" IS NULL THEN NULL ELSE json_build_object('id',c."id_cuenta",'status',c."estado",'modality',c."modalidad",'createdAt',c."creada_en",'closedAt',c."cerrada_en") END AS account`;
 
@@ -29,7 +30,8 @@ export interface GetParticipantFindParticipanteRow {
   clientId: string;
   alias: string;
   status: string;
-  requestedQrVersion: number;
+  requestedQrVersion: number | null;
+  accessMethod: 'qr' | 'manual';
   requestedAt: Date;
   approvedAt: Date;
   finishedAt: Date;
@@ -51,7 +53,8 @@ export interface ParticipantsFindParticipanteNextRow {
   clientId: string;
   alias: string;
   status: string;
-  requestedQrVersion: number;
+  requestedQrVersion: number | null;
+  accessMethod: 'qr' | 'manual';
   requestedAt: Date;
   approvedAt: Date;
   finishedAt: Date;
@@ -79,10 +82,11 @@ export interface VisitFindVisitaMesaRow {
   tableId: string;
   operatingDayId: string;
   status: string;
+  origin: string;
   openedAt: Date;
-  closedAt: Date;
-  openedBy: string;
-  closedBy: string;
+  closedAt: Date | null;
+  openedBy: string | null;
+  closedBy: string | null;
 }
 
 export interface TransitionFindParticipanteRow {
@@ -99,7 +103,7 @@ export interface TransitionFindParticipanteNextRow {
   aprobada_por: string;
   alias: string;
   estado: string;
-  qr_version_aprobada: number;
+  qr_version_aprobada: number | null;
   solicitada_en: Date;
   aprobada_en: Date;
   finalizada_en: Date;
@@ -141,7 +145,6 @@ export interface CloseUpdateVisitaMesaRow {
 
 export interface CloseOperatingDayFindVisitaMesaRow {
   id: string;
-  tableId: string;
 }
 
 export interface AssertAccountsEmptyFindParticipanteRow {

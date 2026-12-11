@@ -5,15 +5,12 @@ import { IsString, Length } from 'class-validator';
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
-export class RequestParticipationDto {
-  @ApiProperty({ minLength: 1, maxLength: 128 })
-  @IsString()
-  @Length(1, 128)
-  qrToken: string;
-
-  @ApiProperty({ minLength: 1, maxLength: 80 })
+export class ExpenseVoidDto {
+  @ApiProperty({ minLength: 1, maxLength: 500 })
   @Transform(trim)
-  @IsString()
-  @Length(1, 80)
-  alias: string;
+  @IsString({ message: 'Indica el motivo de la anulación.' })
+  @Length(1, 500, {
+    message: 'El motivo de la anulación debe tener entre 1 y 500 caracteres.',
+  })
+  reason: string;
 }

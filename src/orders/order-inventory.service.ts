@@ -46,9 +46,10 @@ export class OrderInventoryService {
       .then((result) => result.raw as Array<{ id: string }>);
   }
 
+  /** Staff may also sell active products hidden from the client menu (water, ice, bread). */
   lockAvailableProducts(
     manager: EntityManager,
-    input: { productIds: string[] },
+    input: { productIds: string[]; includeHidden?: boolean },
   ): Promise<EditFindProductoRow[]> {
     return manager
       .getRepository(Product)
@@ -60,11 +61,14 @@ export class OrderInventoryService {
       ])
       .innerJoin(Category, 'c', 'c.id_categoria=p.id_categoria')
       .where(
-        'p.id_producto=ANY(:ids::uuid[]) AND p.activo AND p.visible_menu AND c.activa',
+        'p.id_producto=ANY(:ids::uuid[]) AND p.activo AND (p.visible_menu OR :includeHidden) AND c.activa',
       )
       .addOrderBy('p.id_producto', 'ASC')
       .setLock('pessimistic_read', undefined, ['p', 'c'])
-      .setParameters({ ids: input.productIds })
+      .setParameters({
+        ids: input.productIds,
+        includeHidden: input.includeHidden ?? false,
+      })
       .getRawMany<EditFindProductoRow>();
   }
 
