@@ -13,6 +13,7 @@ import { AuditService } from '../common/audit/audit.service.js';
 import { ParticipationIdempotencyService } from '../common/idempotency/participation-idempotency.service.js';
 import { AuthorizationService } from '../common/identity/authorization.service.js';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
+import { VisitAutoCloseService } from '../floor/visit-auto-close.service.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
 import { Participant } from '../participants/entities/participant.entity.js';
 import { PointsLedgerService } from '../points/points-ledger.service.js';
@@ -49,6 +50,7 @@ export class PaymentsService {
     private readonly operationalContext: OperationalContextService,
     private readonly authorization: AuthorizationService,
     private readonly accountLifecycle: AccountLifecycleService,
+    private readonly autoClose: VisitAutoCloseService,
   ) {}
 
   private async authorize(
@@ -68,7 +70,7 @@ export class PaymentsService {
     key?: string,
   ) {
     const zero = receivedCents === null;
-    return this.idempotency.run(
+    const response = await this.idempotency.run(
       { userId: actor.userId },
       `settlements/${id.toLowerCase()}/${zero ? 'complete-without-payment' : 'cash-payments'}`,
       key,
@@ -187,6 +189,8 @@ export class PaymentsService {
         },
       },
     );
+    await this.autoClose.closeAfterSettlement(id, { userId: actor.userId });
+    return response;
   }
 
   async detail(

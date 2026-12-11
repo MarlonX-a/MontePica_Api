@@ -608,5 +608,133 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         await request(ctx.http()).get('/api/v1/admin/floor').expect(401);
       });
     });
+    describe('automatic close after the last payment', () => {
+      const visitStatus = async (visitId: string) =>
+        (
+          await ctx.db.query(
+            `SELECT estado FROM visita_mesa WHERE id_visita=$1`,
+            [visitId],
+          )
+        )[0].estado;
+      const tableStatus = async (tableId: string) =>
+        (
+          await request(ctx.http())
+            .get(`/api/v1/admin/floor/tables/${tableId}`)
+            .set('Authorization', ctx.auth(ctx.tokens.worker))
+            .expect(200)
+        ).body.status;
+
+      async function deliveredSeat(
+        visitId: string,
+        alias: string,
+        priceCents = 500,
+      ) {
+        const client = await ctx.createClient(alias);
+        const seat = await scenario.seatClient(visitId, client, alias);
+        const product = await scenario.createProduct({
+          name: `Plato ${alias}`,
+          priceCents,
+        });
+        const order = await scenario.clientOrder(visitId, client, [
+          { productId: product, quantity: 1 },
+        ]);
+        await scenario.advance(order.id, [
+          'start-preparation',
+          'ready',
+          'deliver',
+        ]);
+        return { client, ...seat };
+      }
+
+      it('frees the table when the last account is paid in cash, not before', async () => {
+        const table = await scenario.createTable('A1');
+        const visitId = await scenario.openVisit(table);
+        const xavi = await deliveredSeat(visitId, 'Xavi');
+        const yoli = await deliveredSeat(visitId, 'Yoli');
+
+        const first = await scenario.settle(xavi.accountId);
+        await scenario.payCash(first.id, 500);
+        expect(await visitStatus(visitId)).toBe('open');
+        expect(await tableStatus(table)).toBe('occupied');
+
+        const last = await scenario.settle(yoli.accountId);
+        const payKey = key('last-cash');
+        const pay = () =>
+          request(ctx.http())
+            .post(`/api/v1/admin/settlements/${last.id}/cash-payments`)
+            .set('Authorization', ctx.auth(ctx.tokens.worker))
+            .set('Idempotency-Key', payKey)
+            .send({ receivedCents: 1000 });
+        const paid = await pay().expect(201);
+
+        expect(await visitStatus(visitId)).toBe('closed');
+        expect(await tableStatus(table)).toBe('free');
+        const [audit] = await ctx.db.query(
+          `SELECT actor_usuario_id FROM auditoria WHERE evento='visit.closed' AND recurso_id=$1`,
+          [visitId],
+        );
+        expect(audit.actor_usuario_id).toBe(ctx.users.worker);
+        expect((await pay().expect(201)).body).toEqual(paid.body);
+      });
+
+      it('keeps the table open while an order is in progress or someone waits to join', async () => {
+        const busy = await scenario.createTable('A2');
+        const busyVisit = await scenario.openVisit(busy);
+        const payer = await deliveredSeat(busyVisit, 'Paula');
+        const guest = await ctx.createClient('Quique');
+        await scenario.seatClient(busyVisit, guest, 'Quique');
+        const ice = await scenario.createProduct({
+          name: 'Hielo',
+          priceCents: 0,
+        });
+        const freeOrder = await scenario.clientOrder(busyVisit, guest, [
+          { productId: ice, quantity: 1 },
+        ]);
+        await scenario.advance(freeOrder.id, ['start-preparation']);
+        await scenario.payCash(
+          (await scenario.settle(payer.accountId)).id,
+          500,
+        );
+        expect(await visitStatus(busyVisit)).toBe('open');
+
+        const waiting = await scenario.createTable('A3');
+        const waitingVisit = await scenario.openVisit(waiting);
+        const only = await deliveredSeat(waitingVisit, 'Sara');
+        await scenario.requestJoin(
+          waitingVisit,
+          await ctx.createClient('Tito'),
+          'Tito',
+        );
+        await scenario.payCash((await scenario.settle(only.accountId)).id, 500);
+        expect(await visitStatus(waitingVisit)).toBe('open');
+      });
+
+      it('frees the table when the last transfer is confirmed', async () => {
+        const table = await scenario.createTable('A4');
+        const visitId = await scenario.openVisit(table);
+        const seat = await deliveredSeat(visitId, 'Uli', 700);
+        const settlement = await scenario.settle(seat.accountId);
+        const transfer = await request(ctx.http())
+          .post(`/api/v1/me/settlements/${settlement.id}/transfer-payments`)
+          .set('Authorization', ctx.auth(seat.client.token))
+          .set('Idempotency-Key', key('transfer'))
+          .attach('file', Buffer.from('%PDF-1.7 comprobante'), {
+            filename: 'comprobante.pdf',
+            contentType: 'application/pdf',
+          })
+          .expect(201);
+        expect(await visitStatus(visitId)).toBe('open');
+
+        await request(ctx.http())
+          .post(`/api/v1/admin/payments/${transfer.body.id}/confirm`)
+          .set('Authorization', ctx.auth(ctx.tokens.worker))
+          .set('Idempotency-Key', key('confirm'))
+          .send({ bankOperationReference: `AUTO-${keys}` })
+          .expect(200);
+
+        expect(await visitStatus(visitId)).toBe('closed');
+        expect(await tableStatus(table)).toBe('free');
+      });
+    });
   },
 );

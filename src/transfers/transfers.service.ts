@@ -27,6 +27,7 @@ import { ParticipantsService } from '../participants/participants.service.js';
 import { PaymentHistory } from '../payments/entities/payment-history.entity.js';
 import { Payment } from '../payments/entities/payment.entity.js';
 import { PointsLedgerService } from '../points/points-ledger.service.js';
+import { VisitAutoCloseService } from '../floor/visit-auto-close.service.js';
 import { RedemptionReservationsService } from '../redemptions/redemption-reservations.service.js';
 import { Settlement } from '../settlements/entities/settlement.entity.js';
 import { TableVisit } from '../visits/entities/table-visit.entity.js';
@@ -68,6 +69,7 @@ export class TransfersService {
     private readonly deliveryLifecycle: DeliveryLifecycleService,
     private readonly authorization: AuthorizationService,
     private readonly accountLifecycle: AccountLifecycleService,
+    private readonly autoClose: VisitAutoCloseService,
   ) {}
 
   private async staff(
@@ -258,8 +260,9 @@ export class TransfersService {
         : value.trim();
     if (!normalized || normalized.length > (decision === 'confirm' ? 120 : 500))
       throw new BadRequestException('Referencia o motivo inválido.');
+    let response;
     try {
-      return await this.keys.run(
+      response = await this.keys.run(
         { userId: actor.userId },
         `payments/${id.toLowerCase()}/${decision}`,
         key,
@@ -360,6 +363,11 @@ export class TransfersService {
           },
         },
       );
+      if (decision === 'confirm' && response.settlementStatus === 'settled')
+        await this.autoClose.closeAfterSettlement(response.settlementId, {
+          userId: actor.userId,
+        });
+      return response;
     } catch (error) {
       if (
         error instanceof QueryFailedError &&
