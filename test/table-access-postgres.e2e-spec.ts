@@ -1553,8 +1553,8 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
       const { visit, qr } = await fixture();
       const guest = await guests.create({ name: 'Pending rollback' });
       await db.query(
-        `INSERT INTO participante (id_visita,id_cliente,alias) VALUES ($1,$2,'Pending')`,
-        [visit.id, guest.client.id],
+        `INSERT INTO participante (id_visita,id_cliente,alias,qr_version_aprobada) VALUES ($1,$2,'Pending',$3)`,
+        [visit.id, guest.client.id, qr.qrVersion],
       );
       await failAudit('visit.qr_issued');
       try {
@@ -2051,6 +2051,282 @@ describe.skipIf(process.env.RUN_POSTGRES_E2E !== '1')(
         [first.body.id],
       );
       expect(row.estado).toBe('cancelled');
+    });
+
+    it('requests a table manually without QR and lets staff approve it as manual', async () => {
+      const f = await fixture();
+      const manual = await guests.create({ name: 'Manual' });
+      const scanned = await guests.create({ name: 'Scanned' });
+      const path = `/api/v1/visits/${f.visit.id}/participants`;
+      const requested = await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'manual-ask')
+        .send({ alias: ' Sin QR ' })
+        .expect(201);
+      expect(requested.body).toMatchObject({
+        status: 'pending',
+        alias: 'Sin QR',
+        accessMethod: 'manual',
+        requestedQrVersion: null,
+        account: null,
+      });
+      const replay = await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'manual-ask')
+        .send({ alias: 'Sin QR' })
+        .expect(201);
+      expect(replay.body).toEqual(requested.body);
+      await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'manual-ask')
+        .send({ alias: 'Sin QR', qrToken: f.qr.qrToken })
+        .expect(409);
+      await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'manual-duplicate')
+        .send({ alias: 'Sin QR' })
+        .expect(409);
+      await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'manual-invalid-qr')
+        .send({ alias: 'Sin QR', qrToken: '' })
+        .expect(400);
+      const withQr = await request(http())
+        .post(path)
+        .set('Authorization', auth(scanned.token))
+        .set('Idempotency-Key', 'scanned-ask')
+        .send({ alias: 'Con QR', qrToken: f.qr.qrToken })
+        .expect(201);
+      expect(withQr.body).toMatchObject({
+        status: 'pending',
+        accessMethod: 'qr',
+        requestedQrVersion: f.qr.qrVersion,
+      });
+      await request(http())
+        .post(path)
+        .set('Authorization', auth(scanned.token))
+        .set('Idempotency-Key', 'scanned-manual-duplicate')
+        .send({ alias: 'Con QR' })
+        .expect(409);
+      const staffList = await request(http())
+        .get(`/api/v1/admin/visits/${f.visit.id}/participants`)
+        .set('Authorization', auth(tokens.worker))
+        .expect(200);
+      expect(
+        Object.fromEntries(
+          staffList.body.items.map(
+            (p: { id: string; accessMethod: string }) => [p.id, p.accessMethod],
+          ),
+        ),
+      ).toEqual({ [requested.body.id]: 'manual', [withQr.body.id]: 'qr' });
+      const [audit] = await db.query(
+        `SELECT detalle FROM auditoria WHERE recurso_id=$1 AND evento='participant.requested'`,
+        [requested.body.id],
+      );
+      expect(audit.detalle.accessMethod).toBe('manual');
+      const [qrAudit] = await db.query(
+        `SELECT detalle FROM auditoria WHERE recurso_id=$1 AND evento='participant.requested'`,
+        [withQr.body.id],
+      );
+      expect(qrAudit.detalle.accessMethod).toBe('qr');
+      const approved = await request(http())
+        .post(`/api/v1/admin/participants/${requested.body.id}/approve`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'manual-approve')
+        .expect(200);
+      expect(approved.body).toMatchObject({
+        status: 'approved',
+        accessMethod: 'manual',
+      });
+      expect(approved.body.account.status).toBe('open');
+      const detail = await request(http())
+        .get(`/api/v1/me/participants/${requested.body.id}`)
+        .set('Authorization', auth(manual.token))
+        .expect(200);
+      expect(detail.body.accessMethod).toBe('manual');
+      const own = await request(http())
+        .get('/api/v1/me/participants')
+        .set('Authorization', auth(manual.token))
+        .expect(200);
+      expect(own.body.items).toHaveLength(1);
+      expect(own.body.items[0].accessMethod).toBe('manual');
+      await request(http())
+        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'manual-close')
+        .expect(200);
+    });
+
+    it('keeps manual pending requests when the QR is renewed and cancels QR ones', async () => {
+      const f = await fixture();
+      const scanned = await guests.create({ name: 'Renewal QR' });
+      const manual = await guests.create({ name: 'Renewal manual' });
+      const path = `/api/v1/visits/${f.visit.id}/participants`;
+      const withQr = await request(http())
+        .post(path)
+        .set('Authorization', auth(scanned.token))
+        .set('Idempotency-Key', 'renewal-qr')
+        .send({ alias: 'Con QR', qrToken: f.qr.qrToken })
+        .expect(201);
+      const withoutQr = await request(http())
+        .post(path)
+        .set('Authorization', auth(manual.token))
+        .set('Idempotency-Key', 'renewal-manual')
+        .send({ alias: 'Sin QR' })
+        .expect(201);
+      await visits.issueQr(f.visit.id, users.worker);
+      const states = await db.query(
+        'SELECT id_participante AS id,estado FROM participante WHERE id_visita=$1',
+        [f.visit.id],
+      );
+      expect(
+        Object.fromEntries(
+          states.map((s: { id: string; estado: string }) => [s.id, s.estado]),
+        ),
+      ).toEqual({
+        [withQr.body.id]: 'cancelled',
+        [withoutQr.body.id]: 'pending',
+      });
+      const approved = await request(http())
+        .post(`/api/v1/admin/participants/${withoutQr.body.id}/approve`)
+        .set('Authorization', auth(tokens.admin))
+        .set('Idempotency-Key', 'renewal-manual-approve')
+        .expect(200);
+      expect(approved.body.status).toBe('approved');
+      await request(http())
+        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
+        .set('Authorization', auth(tokens.admin))
+        .set('Idempotency-Key', 'renewal-close')
+        .expect(200);
+    });
+
+    it('rejects manual requests for closed or unknown visits like QR requests', async () => {
+      const f = await fixture();
+      const guest = await guests.create({ name: 'Closed manual' });
+      await request(http())
+        .post(`/api/v1/admin/visits/${f.visit.id}/close`)
+        .set('Authorization', auth(tokens.worker))
+        .set('Idempotency-Key', 'closed-manual-close')
+        .expect(200);
+      const ask = (visitId: string, key: string, qrToken?: string) =>
+        request(http())
+          .post(`/api/v1/visits/${visitId}/participants`)
+          .set('Authorization', auth(guest.token))
+          .set('Idempotency-Key', key)
+          .send(qrToken ? { alias: 'Guest', qrToken } : { alias: 'Guest' });
+      expect((await ask(f.visit.id, 'closed-qr', f.qr.qrToken)).status).toBe(
+        409,
+      );
+      expect((await ask(f.visit.id, 'closed-manual')).status).toBe(409);
+      expect((await ask(randomUUID(), 'unknown-manual')).status).toBe(404);
+      const [{ n }] = await db.query(
+        'SELECT count(*)::int AS n FROM participante WHERE id_cliente=$1',
+        [guest.client.id],
+      );
+      expect(n).toBe(0);
+    });
+
+    it('lists only active tables with an open visit of the current day for clients', async () => {
+      const open = await fixture();
+      const closed = await fixture();
+      await visits.issueQr(closed.visit.id, users.admin);
+      await request(http())
+        .post(`/api/v1/admin/visits/${closed.visit.id}/close`)
+        .set('Authorization', auth(tokens.admin))
+        .set('Idempotency-Key', 'list-close')
+        .expect(200);
+      const idle = await tables.createTable(`M${++counter}`, users.admin);
+      const inactive = await fixture();
+      await db.query('UPDATE mesa SET activa=false WHERE id_mesa=$1', [
+        inactive.table.id,
+      ]);
+      const guest = await guests.create({ name: 'Lister' });
+      const route = '/api/v1/table-access/tables';
+      try {
+        await request(http()).get(route).expect(401);
+        await request(http())
+          .get(route)
+          .set('Authorization', auth(tokens.admin))
+          .expect(403);
+        await request(http())
+          .get(route)
+          .set('Authorization', auth(tokens.worker))
+          .expect(403);
+        await request(http())
+          .get(route)
+          .set('Authorization', auth(tokens.client))
+          .expect(200);
+        const listed = await request(http())
+          .get(route)
+          .set('Authorization', auth(guest.token))
+          .expect(200);
+        expect(Object.keys(listed.body)).toEqual(['items']);
+        const items: Array<Record<string, unknown>> = listed.body.items;
+        expect(items).toContainEqual({
+          visitId: open.visit.id,
+          tableId: open.table.id,
+          tableCode: open.table.code,
+          tableName: null,
+        });
+        const tableIds = items.map((item) => item.tableId);
+        expect(tableIds).not.toContain(closed.table.id);
+        expect(tableIds).not.toContain(idle.id);
+        expect(tableIds).not.toContain(inactive.table.id);
+        items.forEach((item) =>
+          expect(Object.keys(item).sort()).toEqual([
+            'tableCode',
+            'tableId',
+            'tableName',
+            'visitId',
+          ]),
+        );
+        const codes = items.map((item) => String(item.tableCode));
+        expect(codes).toEqual([...codes].sort());
+        const [{ openVisits }] = await db.query(
+          `SELECT count(*)::int AS "openVisits" FROM visita_mesa v JOIN mesa m ON m.id_mesa=v.id_mesa WHERE v.estado='open' AND m.activa AND v.id_jornada=$1`,
+          [dayId],
+        );
+        expect(items).toHaveLength(openVisits);
+        const raw = JSON.stringify(listed.body);
+        expect(raw).not.toContain(open.qr.qrToken);
+        expect(raw).not.toContain(hashAccessSecret(open.qr.qrToken));
+        await db.query(
+          `UPDATE jornada_operativa SET fecha_operativa=fecha_operativa-1 WHERE id_jornada=$1`,
+          [dayId],
+        );
+        try {
+          const stale = await request(http())
+            .get(route)
+            .set('Authorization', auth(guest.token))
+            .expect(200);
+          expect(stale.body).toEqual({ items: [] });
+        } finally {
+          await db.query(
+            `UPDATE jornada_operativa SET fecha_operativa=timezone('America/Guayaquil',clock_timestamp())::date WHERE id_jornada=$1`,
+            [dayId],
+          );
+        }
+        const docs = await request(http()).get('/docs-json').expect(200);
+        expect(docs.body.paths[route].get.security).toEqual([
+          { 'client-token': [] },
+        ]);
+      } finally {
+        await db.query('UPDATE mesa SET activa=true WHERE id_mesa=$1', [
+          inactive.table.id,
+        ]);
+      }
+      await forEachSequential([open, inactive], async (f) => {
+        await request(http())
+          .post(`/api/v1/admin/visits/${f.visit.id}/close`)
+          .set('Authorization', auth(tokens.admin))
+          .set('Idempotency-Key', `list-cleanup-${f.visit.id}`)
+          .expect(200);
+      });
     });
 
     it('documents security schemes and limits guest creation requests', async () => {

@@ -58,7 +58,9 @@ export class ClientParticipantsController {
 
   @Post('visits/:id/participants')
   @idempotencyHeader()
-  @ApiOperation({ summary: 'Solicitar ingreso mediante QR.' })
+  @ApiOperation({
+    summary: 'Solicitar ingreso a una mesa con QR o de forma manual.',
+  })
   @ApiCreatedResponse({ type: ParticipantDto })
   request(
     @Param('id', ParseUUIDPipe) id: string,

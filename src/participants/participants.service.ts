@@ -102,11 +102,13 @@ export class ParticipantsService {
     key?: string,
   ) {
     const operation = `visits/${visitId.toLowerCase()}/participants`;
+    // Without a QR there is no proof of presence: staff must confirm it before approving.
+    const accessMethod = dto.qrToken ? 'qr' : 'manual';
     return this.idempotency.run(
       this.actor(actor),
       operation,
       key,
-      { alias: dto.alias, qrToken: dto.qrToken },
+      { alias: dto.alias, qrToken: dto.qrToken ?? null, accessMethod },
       201,
       'participante',
       {
@@ -118,8 +120,12 @@ export class ParticipantsService {
             visitId,
             zone,
           );
-          if (!table.qrHash || table.qrHash !== hashAccessSecret(dto.qrToken))
+          if (
+            dto.qrToken &&
+            (!table.qrHash || table.qrHash !== hashAccessSecret(dto.qrToken))
+          )
             throw new NotFoundException('QR vencido o inválido.');
+          const qrVersion = dto.qrToken ? table.qrVersion : null;
           await this.requestFindCliente(m, {
             clientId: actor.clientId,
           });
@@ -137,7 +143,7 @@ export class ParticipantsService {
             guestSessionId: actor.guestSessionId ?? null,
             userId: actor.userId ?? null,
             alias: dto.alias,
-            qrVersion: table.qrVersion,
+            qrVersion,
           });
           const response = await this.getParticipant(m, p.id);
           await this.auditLog.append(
@@ -150,7 +156,8 @@ export class ParticipantsService {
               visitId,
               clientId: actor.clientId,
               alias: dto.alias,
-              qrVersion: table.qrVersion,
+              qrVersion,
+              accessMethod,
             },
           );
           return { resourceId: p.id, response };
@@ -271,7 +278,8 @@ export class ParticipantsService {
     const [v] = await this.transitionFindVisitaMesa(m, {
       visitId: ref.visitId,
     });
-    if (p.qr_version_aprobada !== v.version)
+    // Manual requests (no QR version) do not depend on the current QR.
+    if (p.qr_version_aprobada !== null && p.qr_version_aprobada !== v.version)
       throw new ConflictException('El QR ha sido renovado.');
     if (p.sesion_origen_id) {
       const valid = await this.transitionFindSesionCliente(m, {
@@ -564,7 +572,7 @@ export class ParticipantsService {
       guestSessionId: string | null;
       userId: string | null;
       alias: string;
-      qrVersion: number;
+      qrVersion: number | null;
     },
   ): Promise<RequestInsertParticipanteRow[]> {
     return manager
@@ -987,9 +995,7 @@ export class ParticipantsService {
     const items = await manager
       .getRepository(Participant)
       .createQueryBuilder('p')
-      .select(
-        'p."id_participante" AS id, p."id_visita" AS "visitId", p."id_cliente" AS "clientId", p."alias", p."estado" AS status, p."qr_version_aprobada" AS "requestedQrVersion", p."solicitada_en" AS "requestedAt", p."aprobada_en" AS "approvedAt", p."finalizada_en" AS "finishedAt", p."motivo_rechazo" AS "rejectionReason", CASE WHEN c."id_cuenta" IS NULL THEN NULL ELSE json_build_object(\'id\',c."id_cuenta",\'status\',c."estado",\'modality\',c."modalidad",\'createdAt\',c."creada_en",\'closedAt\',c."cerrada_en") END AS account',
-      )
+      .select(participantColumns)
       .leftJoin(
         ConsumptionAccount,
         'c',

@@ -16,6 +16,12 @@ export class ParticipantDto {
   status: string;
   @ApiProperty({ type: Number, nullable: true })
   requestedQrVersion: number | null;
+  @ApiProperty({
+    enum: ['qr', 'manual'],
+    description:
+      'manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa.',
+  })
+  accessMethod: 'qr' | 'manual';
   @ApiProperty({ format: 'date-time' })
   requestedAt: Date;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })

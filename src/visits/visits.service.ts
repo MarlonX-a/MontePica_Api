@@ -230,7 +230,10 @@ export class VisitsService {
       .createQueryBuilder()
       .update(Participant)
       .set({ estado: 'cancelled', finalizada_en: () => 'clock_timestamp()' })
-      .where('"id_visita"=:visitId AND "estado"=\'pending\'')
+      // Only QR-based requests depend on the renewed QR; manual ones await staff review.
+      .where(
+        '"id_visita"=:visitId AND "estado"=\'pending\' AND "qr_version_aprobada" IS NOT NULL',
+      )
       .returning('"id_participante" AS id')
       .setParameters({ visitId: input.visitId })
       .execute()

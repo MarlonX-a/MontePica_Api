@@ -2902,6 +2902,40 @@
         ]
       }
     },
+    "/api/v1/table-access/tables": {
+      "get": {
+        "description": "Devuelve mesas activas con visita abierta en la jornada operativa actual, ordenadas por código. Sin jornada abierta devuelve una lista vacía.",
+        "operationId": "TableAccessController_listTables",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableTablesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión no válida."
+          },
+          "403": {
+            "description": "El usuario autenticado no es cliente."
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "summary": "Listar mesas con visita abierta para solicitar ingreso sin QR.",
+        "tags": [
+          "Acceso a mesas"
+        ]
+      }
+    },
     "/api/v1/visits/{id}/participants": {
       "post": {
         "operationId": "ClientParticipantsController_request",
@@ -2974,7 +3008,7 @@
             "client-token": []
           }
         ],
-        "summary": "Solicitar ingreso mediante QR.",
+        "summary": "Solicitar ingreso a una mesa con QR o de forma manual.",
         "tags": [
           "Participación en mesas"
         ]
@@ -10573,11 +10607,53 @@
         "qrVersion"
       ]
     },
+    "AvailableTableDto": {
+      "type": "object",
+      "properties": {
+        "visitId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "tableName": {
+          "type": "string",
+          "nullable": true,
+          "description": "Las mesas aún no tienen nombre; se identifican por código."
+        }
+      },
+      "required": [
+        "visitId",
+        "tableId",
+        "tableCode",
+        "tableName"
+      ]
+    },
+    "AvailableTablesDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AvailableTableDto"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
     "RequestParticipationDto": {
       "type": "object",
       "properties": {
         "qrToken": {
           "type": "string",
+          "description": "Token del QR escaneado. Si se omite, la solicitud es manual y el personal debe confirmar la presencia en la mesa.",
           "minLength": 1,
           "maxLength": 128
         },
@@ -10588,7 +10664,6 @@
         }
       },
       "required": [
-        "qrToken",
         "alias"
       ]
     },
@@ -10662,6 +10737,14 @@
           "type": "number",
           "nullable": true
         },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
+        },
         "requestedAt": {
           "format": "date-time",
           "type": "string"
@@ -10697,6 +10780,7 @@
         "alias",
         "status",
         "requestedQrVersion",
+        "accessMethod",
         "requestedAt",
         "approvedAt",
         "finishedAt",

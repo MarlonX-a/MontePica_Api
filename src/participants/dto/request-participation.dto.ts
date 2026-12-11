@@ -1,15 +1,21 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsString, Length } from 'class-validator';
+import { IsOptional, IsString, Length } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class RequestParticipationDto {
-  @ApiProperty({ minLength: 1, maxLength: 128 })
+  @ApiPropertyOptional({
+    description:
+      'Token del QR escaneado. Si se omite, la solicitud es manual y el personal debe confirmar la presencia en la mesa.',
+    minLength: 1,
+    maxLength: 128,
+  })
+  @IsOptional()
   @IsString()
   @Length(1, 128)
-  qrToken: string;
+  qrToken?: string;
 
   @ApiProperty({ minLength: 1, maxLength: 80 })
   @Transform(trim)

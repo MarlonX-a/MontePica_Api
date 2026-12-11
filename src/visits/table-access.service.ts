@@ -2,9 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
 import { hashAccessSecret } from '../guest-sessions/guest-sessions.service.js';
+import { OperatingDay } from '../operations/entities/operating-day.entity.js';
+import { OperationsSettings } from '../operations/entities/operations-settings.entity.js';
 import { RestaurantTable } from '../tables/entities/restaurant-table.entity.js';
 import { TableVisit } from './entities/table-visit.entity.js';
-import { ResolveQrFindMesaRow } from './types/table-access.types.js';
+import {
+  ListAvailableTablesRow,
+  ResolveQrFindMesaRow,
+} from './types/table-access.types.js';
 
 @Injectable()
 export class TableAccessService {
@@ -36,6 +41,29 @@ export class TableAccessService {
         qrVersion: table.qrVersion,
       };
     });
+  }
+
+  /** Tables a client can join without QR: active, with an open visit of the current open day. */
+  async listAvailableTables(): Promise<{ items: ListAvailableTablesRow[] }> {
+    const items = await this.db
+      .getRepository(TableVisit)
+      .createQueryBuilder('v')
+      .select([
+        'v."id_visita" AS "visitId"',
+        'm."id_mesa" AS "tableId"',
+        'm."codigo" AS "tableCode"',
+        'NULL::text AS "tableName"',
+      ])
+      .innerJoin(RestaurantTable, 'm', 'm."id_mesa"=v."id_mesa"')
+      .innerJoin(OperatingDay, 'j', 'j."id_jornada"=v."id_jornada"')
+      .innerJoin(OperationsSettings, 's', 's."id_configuracion"=1')
+      .where(
+        'v."estado"=\'open\' AND m."activa" AND j."estado"=\'open\' AND j."fecha_operativa"=timezone(s."zona_horaria",clock_timestamp())::date',
+      )
+      .orderBy('m."codigo"', 'ASC')
+      .addOrderBy('m."id_mesa"', 'ASC')
+      .getRawMany<ListAvailableTablesRow>();
+    return { items };
   }
 
   private resolveQrFindMesa(
