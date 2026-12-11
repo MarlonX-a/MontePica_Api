@@ -9,8 +9,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ConsumptionAccount } from '../accounts/entities/consumption-account.entity.js';
 import { ConsumptionAssignment } from '../accounts/entities/consumption-assignment.entity.js';
+import { type AuthenticatedRequestContext } from '../auth/auth.types.js';
+import { type TableActor } from '../common/audit/table-audit.js';
 import { AuditService } from '../common/audit/audit.service.js';
 import { ParticipationIdempotencyService } from '../common/idempotency/participation-idempotency.service.js';
+import { AuthorizationService } from '../common/identity/authorization.service.js';
 import { type ClientIdentity } from '../common/identity/client-access.guard.js';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
 import { Participant } from '../participants/entities/participant.entity.js';
@@ -31,6 +34,14 @@ import {
   EditInsertVersionPedidoRow,
 } from './types/orders.types.js';
 
+interface EditContext {
+  id: string;
+  dto: EditOrderDto;
+  ids: string[];
+  actor: TableActor;
+  clientId: string | null;
+}
+
 @Injectable()
 export class OrdersEditingService {
   constructor(
@@ -41,6 +52,7 @@ export class OrdersEditingService {
     private readonly auditLog: AuditService,
     private readonly operationalContext: OperationalContextService,
     private readonly inventoryOperations: OrderInventoryService,
+    private readonly authorization: AuthorizationService,
   ) {}
 
   async edit(
@@ -49,9 +61,7 @@ export class OrdersEditingService {
     client: ClientIdentity,
     key?: string,
   ) {
-    const ids = dto.items.map((item) => item.productId.toLowerCase());
-    if (new Set(ids).size !== ids.length)
-      throw new BadRequestException('No se admiten productos repetidos.');
+    const ids = this.productIds(dto);
     const actor = client.guestSessionId
       ? { guestSessionId: client.guestSessionId }
       : { userId: client.userId };
@@ -67,155 +77,202 @@ export class OrdersEditingService {
           await this.participants.authenticate(m, client);
           await this.detail(id, client.clientId, false, m);
         },
-        action: async (m) => {
-          const zone = await this.operationalContext.lockTableOperations(m);
-          const [ref] = await this.editFindPedido(m, { id });
-          if (!ref) throw new NotFoundException('Pedido no encontrado.');
-          if (!ref.id_visita)
-            throw new ConflictException('Los domicilios no admiten edición.');
-          await this.operationalContext.lockActiveVisit(m, ref.id_visita, zone);
-          const [order] = await this.editFindPedidoNext(m, {
+        action: (m) =>
+          this.replaceItems(m, {
             id,
+            dto,
+            ids,
+            actor,
             clientId: client.clientId,
-          });
-          if (
-            order?.estado !== 'submitted' ||
-            order.numero !== dto.expectedVersion ||
-            !order.editable
-          )
-            throw new ConflictException(
-              'El pedido no se puede editar o su versión cambió.',
-            );
-          const [pending] = await this.editFindLiquidacion(m, {
-            id_cuenta: order.id_cuenta,
-          });
-          if (pending)
-            throw new ConflictException(
-              'La cuenta tiene una liquidación pendiente.',
-            );
-          const products: Array<{
-            id: string;
-            price: number;
-            tracks: boolean;
-          }> = await this.inventoryOperations.lockAvailableProducts(m, {
-            productIds: ids,
-          });
-          if (products.length !== ids.length)
-            throw new ConflictException(
-              'Uno o más productos no están disponibles.',
-            );
-          const old: Array<{ id: string; price: number; tracks: boolean }> =
-            await this.editFindDetallePedido(m, {
-              id_version: order.id_version,
-            });
-          const reservations: Array<{
-            id: string;
-            inventory: string;
-            quantity: number;
-          }> = await this.inventoryOperations.lockVersionReservations(m, {
-            versionId: order.id_version,
-          });
-          const stock: Array<{
-            id: string;
-            product: string;
-            available: number;
-          }> = await this.inventoryOperations.lockReplacementInventory(m, {
-            operatingDayId: order.id_jornada,
-            productIds: ids,
-            reservedInventoryIds: reservations.map((r) => r.inventory),
-          });
-          let total = 0;
-          for (const item of dto.items) {
-            const product = products.find(
-              (p) => p.id === item.productId.toLowerCase(),
-            )!;
-            const snapshot = old.find((p) => p.id === product.id) ?? product;
-            const inventory = stock.find((s) => s.product === product.id);
-            const released = reservations
-              .filter((r) => r.inventory === inventory?.id)
-              .reduce((a, r) => a + r.quantity, 0);
-            if (
-              snapshot.tracks &&
-              (!inventory || inventory.available + released < item.quantity)
-            )
-              throw new ConflictException(
-                'Inventario insuficiente o sin inicializar.',
-              );
-            total += snapshot.price * item.quantity;
-          }
-          if (!Number.isSafeInteger(total))
-            throw new ConflictException('El total supera el límite permitido.');
-          await forEachSequential(reservations, async (r) => {
-            await this.inventoryOperations.decreaseReservedQuantity(m, {
-              inventoryId: r.inventory,
-              quantity: r.quantity,
-            });
-            await this.inventoryOperations.releaseReservation(m, {
-              reservationId: r.id,
-            });
-          });
-          await this.editUpdateAsignacionConsumo(m, {
-            id_version: order.id_version,
-          });
-          await this.editUpdateVersionPedido(m, {
-            id_version: order.id_version,
-          });
-          const [version] = await this.editInsertVersionPedido(m, {
-            id,
-            numero: order.numero + 1,
-            total,
-            notes: dto.notes ?? null,
-          });
-          await forEachSequential(dto.items, async (item) => {
-            const product = products.find(
-              (p) => p.id === item.productId.toLowerCase(),
-            )!;
-            const snapshot = old.find((p) => p.id === product.id) ?? product;
-            const [detail] = await this.inventoryOperations.insertOrderItem(m, {
-              versionId: version.id,
-              productId: product.id,
-              quantity: item.quantity,
-              unitPriceCents: snapshot.price,
-              tracksInventory: snapshot.tracks,
-              notes: item.notes ?? null,
-            });
-            await this.editInsertAsignacionConsumo(m, {
-              id: detail.id,
-              id_cuenta: order.id_cuenta,
-              quantity: item.quantity,
-            });
-            if (snapshot.tracks) {
-              const i = stock.find((s) => s.product === product.id)!;
-              await this.inventoryOperations.increaseReservedQuantity(m, {
-                inventoryId: i.id,
-                quantity: item.quantity,
-              });
-              await this.inventoryOperations.createReservation(m, {
-                orderItemId: detail.id,
-                inventoryId: i.id,
-                quantity: item.quantity,
-              });
-            }
-          });
-          await this.editInsertHistorialPedido(m, {
-            id,
-            versionId: version.id,
-            userId: actor.userId ?? null,
-            guestSessionId: actor.guestSessionId ?? null,
-            actorType: actor.guestSessionId ? 'sesion_cliente' : 'usuario',
-          });
-          await this.auditLog.append(m, actor, 'pedido', id, 'order.edited', {
-            previousVersion: order.numero,
-            version: order.numero + 1,
-            totalCents: total,
-          });
-          return {
-            resourceId: id,
-            response: await this.detail(id, client.clientId, false, m),
-          };
-        },
+          }),
       },
     );
+  }
+
+  /** The waiter fixes a received order at the table; the client edit window does not apply. */
+  async editAsStaff(
+    id: string,
+    dto: EditOrderDto,
+    actor: AuthenticatedRequestContext,
+    key?: string,
+  ) {
+    const ids = this.productIds(dto);
+    return this.idempotency.run(
+      { userId: actor.userId },
+      `admin/orders/${id.toLowerCase()}/edit`,
+      key,
+      dto,
+      200,
+      'pedido',
+      {
+        authorize: async (m) => {
+          await this.authorization.requirePermission(m, actor, 'orders.edit', {
+            permissionMessage: 'No tienes permiso para editar pedidos.',
+          });
+        },
+        action: (m) =>
+          this.replaceItems(m, {
+            id,
+            dto,
+            ids,
+            actor: { userId: actor.userId },
+            clientId: null,
+          }),
+      },
+    );
+  }
+
+  private productIds(dto: EditOrderDto) {
+    const ids = dto.items.map((item) => item.productId.toLowerCase());
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('No se admiten productos repetidos.');
+    return ids;
+  }
+
+  /** Replaces the current version; a null clientId means staff (no time window, hidden products allowed). */
+  private async replaceItems(m: EntityManager, edit: EditContext) {
+    const { id, dto, ids, actor, clientId } = edit;
+    const byStaff = clientId === null;
+    const order = await this.lockEditableOrder(m, edit);
+    const products: Array<{ id: string; price: number; tracks: boolean }> =
+      await this.inventoryOperations.lockAvailableProducts(m, {
+        productIds: ids,
+        includeHidden: byStaff,
+      });
+    if (products.length !== ids.length)
+      throw new ConflictException('Uno o más productos no están disponibles.');
+    const old: Array<{ id: string; price: number; tracks: boolean }> =
+      await this.editFindDetallePedido(m, { id_version: order.id_version });
+    const reservations: Array<{
+      id: string;
+      inventory: string;
+      quantity: number;
+    }> = await this.inventoryOperations.lockVersionReservations(m, {
+      versionId: order.id_version,
+    });
+    const stock: Array<{ id: string; product: string; available: number }> =
+      await this.inventoryOperations.lockReplacementInventory(m, {
+        operatingDayId: order.id_jornada,
+        productIds: ids,
+        reservedInventoryIds: reservations.map((r) => r.inventory),
+      });
+    // Prices and stock tracking keep the snapshot of products already in the order.
+    const lines = dto.items.map((item) => {
+      const product = products.find(
+        (p) => p.id === item.productId.toLowerCase(),
+      )!;
+      const snapshot = old.find((p) => p.id === product.id) ?? product;
+      return {
+        item,
+        productId: product.id,
+        snapshot,
+        inventory: stock.find((s) => s.product === product.id),
+      };
+    });
+    let total = 0;
+    for (const { item, snapshot, inventory } of lines) {
+      const released = reservations
+        .filter((r) => r.inventory === inventory?.id)
+        .reduce((a, r) => a + r.quantity, 0);
+      if (
+        snapshot.tracks &&
+        (!inventory || inventory.available + released < item.quantity)
+      )
+        throw new ConflictException(
+          'Inventario insuficiente o sin inicializar.',
+        );
+      total += snapshot.price * item.quantity;
+    }
+    if (!Number.isSafeInteger(total))
+      throw new ConflictException('El total supera el límite permitido.');
+    await forEachSequential(reservations, async (r) => {
+      await this.inventoryOperations.decreaseReservedQuantity(m, {
+        inventoryId: r.inventory,
+        quantity: r.quantity,
+      });
+      await this.inventoryOperations.releaseReservation(m, {
+        reservationId: r.id,
+      });
+    });
+    await this.editUpdateAsignacionConsumo(m, {
+      id_version: order.id_version,
+    });
+    await this.editUpdateVersionPedido(m, { id_version: order.id_version });
+    const [version] = await this.editInsertVersionPedido(m, {
+      id,
+      numero: order.numero + 1,
+      total,
+      notes: dto.notes ?? null,
+    });
+    await forEachSequential(lines, async (line) => {
+      const [detail] = await this.inventoryOperations.insertOrderItem(m, {
+        versionId: version.id,
+        productId: line.productId,
+        quantity: line.item.quantity,
+        unitPriceCents: line.snapshot.price,
+        tracksInventory: line.snapshot.tracks,
+        notes: line.item.notes ?? null,
+      });
+      await this.editInsertAsignacionConsumo(m, {
+        id: detail.id,
+        id_cuenta: order.id_cuenta,
+        quantity: line.item.quantity,
+      });
+      if (line.snapshot.tracks) {
+        await this.inventoryOperations.increaseReservedQuantity(m, {
+          inventoryId: line.inventory!.id,
+          quantity: line.item.quantity,
+        });
+        await this.inventoryOperations.createReservation(m, {
+          orderItemId: detail.id,
+          inventoryId: line.inventory!.id,
+          quantity: line.item.quantity,
+        });
+      }
+    });
+    await this.editInsertHistorialPedido(m, {
+      id,
+      versionId: version.id,
+      userId: actor.userId ?? null,
+      guestSessionId: actor.guestSessionId ?? null,
+      actorType: actor.guestSessionId ? 'sesion_cliente' : 'usuario',
+    });
+    await this.auditLog.append(m, actor, 'pedido', id, 'order.edited', {
+      previousVersion: order.numero,
+      version: order.numero + 1,
+      totalCents: total,
+      byStaff,
+    });
+    return {
+      resourceId: id,
+      response: await this.detail(id, clientId ?? undefined, false, m),
+    };
+  }
+
+  private async lockEditableOrder(m: EntityManager, edit: EditContext) {
+    const { id, dto, clientId } = edit;
+    const zone = await this.operationalContext.lockTableOperations(m);
+    const [ref] = await this.editFindPedido(m, { id });
+    if (!ref) throw new NotFoundException('Pedido no encontrado.');
+    if (!ref.id_visita)
+      throw new ConflictException('Los domicilios no admiten edición.');
+    await this.operationalContext.lockActiveVisit(m, ref.id_visita, zone);
+    const [order] = await this.editFindPedidoNext(m, { id, clientId });
+    const withinWindow = clientId === null || order?.editable;
+    if (
+      order?.estado !== 'submitted' ||
+      order.numero !== dto.expectedVersion ||
+      !withinWindow
+    )
+      throw new ConflictException(
+        'El pedido no se puede editar o su versión cambió.',
+      );
+    const [pending] = await this.editFindLiquidacion(m, {
+      id_cuenta: order.id_cuenta,
+    });
+    if (pending)
+      throw new ConflictException('La cuenta tiene una liquidación pendiente.');
+    return order;
   }
 
   async detail(
@@ -242,7 +299,7 @@ export class OrdersEditingService {
 
   private editFindPedidoNext(
     manager: EntityManager,
-    input: { id: string; clientId: string },
+    input: { id: string; clientId: string | null },
   ): Promise<EditFindPedidoNextRow[]> {
     return manager
       .getRepository(Order)
@@ -258,7 +315,7 @@ export class OrdersEditingService {
       .innerJoin(ConsumptionAccount, 'c', 'c.id_cuenta=o.id_cuenta')
       .innerJoin(Participant, 'p', 'p.id_participante=c.id_participante')
       .where(
-        "o.id_pedido=:id AND c.id_cliente=:clientId AND c.estado='open' AND p.estado='approved'",
+        "o.id_pedido=:id AND (:clientId::uuid IS NULL OR c.id_cliente=:clientId) AND c.estado='open' AND p.estado='approved'",
       )
       .setLock('pessimistic_write', undefined, ['o', 'v', 'c', 'p'])
       .setParameters({ id: input.id, clientId: input.clientId })
