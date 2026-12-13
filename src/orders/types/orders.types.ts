@@ -192,6 +192,7 @@ export interface DetailFindPedidoRow {
   notes: string;
   totalCents: number;
   currency: string;
+  createdByStaff: boolean;
   delivery?: DetailFindEntregaDomicilioRow | null;
   productsCents?: number;
   shippingCents?: number;
@@ -225,6 +226,7 @@ export interface DetailFindLiquidacionRow {
 export interface DetailFindDetallePedidoRow {
   id: string;
   productId: string;
+  productName: string;
   quantity: number;
   unitPriceCents: number;
   subtotalCents: number;

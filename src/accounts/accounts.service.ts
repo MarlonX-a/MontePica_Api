@@ -106,6 +106,7 @@ export class AccountsService {
         'c.estado AS status',
         'c.creada_en AS "createdAt"',
         'c.cerrada_en AS "closedAt"',
+        'c.cuenta_solicitada_en AS "billRequestedAt"',
       ])
       .leftJoin(Participant, 'p', 'p.id_participante=c.id_participante')
       .where(

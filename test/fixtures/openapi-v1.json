@@ -2012,20 +2012,42 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/PushDeviceDto" }
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceDto"
+              }
             }
           }
         },
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       },
       "delete": {
         "operationId": "PushDeviceController_unregister",
         "parameters": [],
-        "responses": { "204": { "description": "" } },
-        "security": [{ "client-token": [] }],
-        "tags": ["Dispositivo push"]
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
       }
     },
     "/api/v1/me/redemptions": {
@@ -2732,58 +2754,7 @@
             "access-token": []
           }
         ],
-        "summary": "Abrir visita e invalidar QR anterior (visits.manage).",
-        "tags": [
-          "Mesas y visitas"
-        ]
-      }
-    },
-    "/api/v1/admin/visits/{id}/qr": {
-      "post": {
-        "operationId": "TablesController_qr",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IssuedTableQrDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Datos o UUID inválidos."
-          },
-          "401": {
-            "description": "JWT o sesión inválida."
-          },
-          "403": {
-            "description": "Falta el permiso requerido."
-          },
-          "404": {
-            "description": "Recurso inexistente."
-          },
-          "409": {
-            "description": "Estado operativo incompatible o duplicado."
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "summary": "Emitir QR nuevo y cancelar solicitudes pendientes (visits.manage).",
+        "summary": "Abrir visita de una mesa libre (visits.manage).",
         "tags": [
           "Mesas y visitas"
         ]
@@ -2870,7 +2841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedTableQrDto"
+                  "$ref": "#/components/schemas/ClientTableDto"
                 }
               }
             }
@@ -2885,10 +2856,10 @@
             "description": "El usuario autenticado no es cliente."
           },
           "404": {
-            "description": "QR desconocido, renovado o de una visita anterior."
+            "description": "QR desconocido o reemplazado por uno nuevo."
           },
           "409": {
-            "description": "Mesa inactiva o jornada fuera de condiciones operativas."
+            "description": "Mesa inactiva o sin jornada abierta en la fecha actual."
           }
         },
         "security": [
@@ -2896,77 +2867,33 @@
             "client-token": []
           }
         ],
-        "summary": "Resolver QR como cliente registrado o invitado.",
+        "summary": "Identificar la mesa de un QR como cliente registrado o invitado.",
         "tags": [
           "Acceso a mesas"
         ]
       }
     },
-    "/api/v1/visits/{id}/participants": {
-      "post": {
-        "operationId": "ClientParticipantsController_request",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "idempotency-key",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Clave única para reintentos de la operación, de 1 a 128 caracteres.",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RequestParticipationDto"
-              }
-            }
-          }
-        },
+    "/api/v1/table-access/tables": {
+      "get": {
+        "description": "Devuelve las mesas activas ordenadas por código, libres u ocupadas. Sin jornada abierta en la fecha operativa actual devuelve una lista vacía. No expone visitas ni datos del QR.",
+        "operationId": "TableAccessController_listTables",
+        "parameters": [],
         "responses": {
-          "201": {
+          "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ParticipantDto"
+                  "$ref": "#/components/schemas/ClientTablesDto"
                 }
               }
             }
           },
-          "400": {
-            "description": "Datos, UUID o clave inválidos."
-          },
           "401": {
-            "description": "Sesión inválida."
+            "description": "Sesión no válida."
           },
           "403": {
-            "description": "Se requiere identidad de cliente."
-          },
-          "404": {
-            "description": "Recurso o QR no encontrado."
-          },
-          "409": {
-            "description": "Conflicto de estado o clave."
+            "description": "El usuario autenticado no es cliente."
           }
         },
         "security": [
@@ -2974,9 +2901,9 @@
             "client-token": []
           }
         ],
-        "summary": "Solicitar ingreso mediante QR.",
+        "summary": "Listar mesas para elegir una sin escanear el QR.",
         "tags": [
-          "Participación en mesas"
+          "Acceso a mesas"
         ]
       }
     },
@@ -4296,6 +4223,69 @@
             "access-token": []
           }
         ],
+        "tags": [
+          "Pedidos administrativos"
+        ]
+      },
+      "put": {
+        "operationId": "AdminOrdersController_edit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Pedido no recibido, versión distinta o sin inventario."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Editar un pedido local recibido, sin plazo del cliente (orders.edit).",
         "tags": [
           "Pedidos administrativos"
         ]
@@ -8871,6 +8861,714 @@
           "Autenticación"
         ]
       }
+    },
+    "/api/v1/admin/tables/{id}/qr": {
+      "post": {
+        "description": "Devuelve el token una sola vez; solo se guarda su hash. Regenerar invalida el QR anterior y cancela las solicitudes pendientes hechas con él.",
+        "operationId": "TablesController_qr",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedTableQrDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos o UUID inválidos."
+          },
+          "401": {
+            "description": "JWT o sesión inválida."
+          },
+          "403": {
+            "description": "Falta el permiso requerido."
+          },
+          "404": {
+            "description": "Recurso inexistente."
+          },
+          "409": {
+            "description": "Estado operativo incompatible o duplicado."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Generar o regenerar el QR permanente de la mesa (tables.manage).",
+        "tags": [
+          "Mesas y visitas"
+        ]
+      }
+    },
+    "/api/v1/table-access/join": {
+      "post": {
+        "description": "Envía exactamente uno de qrToken o tableId. Si la mesa está libre, la solicitud abre su visita; si está ocupada, se suma a la visita actual. La solicitud queda pendiente hasta que el personal confirme que la persona está en la mesa.",
+        "operationId": "ClientParticipantsController_join",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Clave única para reintentos de la operación, de 1 a 128 caracteres.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinTableDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinedTableDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos, UUID o clave inválidos."
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Se requiere identidad de cliente."
+          },
+          "404": {
+            "description": "Recurso o QR no encontrado."
+          },
+          "409": {
+            "description": "Conflicto de estado o clave."
+          },
+          "429": {
+            "description": "Más de 10 intentos de ingreso por minuto del mismo cliente."
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "summary": "Solicitar ingreso a una mesa con su QR o eligiéndola sin QR.",
+        "tags": [
+          "Participación en mesas"
+        ]
+      }
+    },
+    "/api/v1/admin/expenses/{id}/void": {
+      "post": {
+        "operationId": "AdminExpensesController_void",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseVoidDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      }
+    },
+    "/api/v1/admin/finance/summary": {
+      "get": {
+        "operationId": "AdminFinanceController_summary",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-31",
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "day",
+              "type": "string",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceSummaryDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Ingresos, gastos y ganancia por día, semana o mes en la zona horaria operativa.",
+        "tags": [
+          "Finanzas"
+        ]
+      }
+    },
+    "/api/v1/admin/expenses": {
+      "get": {
+        "operationId": "AdminExpensesController_list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date",
+              "example": "2026-03-31",
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "insumos",
+                "sueldos",
+                "servicios",
+                "arriendo",
+                "mantenimiento",
+                "otros"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpensePageDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      },
+      "post": {
+        "operationId": "AdminExpensesController_create",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Finanzas"
+        ]
+      }
+    },
+    "/api/v1/admin/operations/days": {
+      "get": {
+        "operationId": "OperationsController_listOperatingDays",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Object"
+                }
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Lista jornadas por fecha y estado.",
+        "tags": [
+          "Operación diaria"
+        ]
+      }
+    },
+    "/api/v1/admin/floor": {
+      "get": {
+        "operationId": "AdminFloorController_floor",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FloorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Falta permiso tables.read."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Tablero de mesas activas: estado, atención y saldo; primero las que requieren atención.",
+        "tags": [
+          "Salón del mesero"
+        ]
+      }
+    },
+    "/api/v1/admin/push-device": {
+      "put": {
+        "operationId": "AdminPushDeviceController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Registrar el token de Expo de la sesión para avisos de mesas que requieren atención.",
+        "tags": [
+          "Dispositivo push"
+        ]
+      },
+      "delete": {
+        "operationId": "AdminPushDeviceController_unregister",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Dispositivo push"
+        ]
+      }
+    },
+    "/api/v1/admin/floor/tables/{tableId}": {
+      "get": {
+        "operationId": "AdminFloorController_table",
+        "parameters": [
+          {
+            "name": "tableId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "403": {
+            "description": "Falta permiso tables.read."
+          },
+          "404": {
+            "description": "Mesa no encontrada."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Detalle de mesa: solicitudes, comandas y cuentas de la visita abierta.",
+        "tags": [
+          "Salón del mesero"
+        ]
+      }
+    },
+    "/api/v1/me/accounts/{id}/bill-request": {
+      "post": {
+        "operationId": "ClientAccountsController_requestBill",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sesión inválida."
+          },
+          "404": {
+            "description": "Recurso no encontrado."
+          },
+          "409": {
+            "description": "Cuenta cerrada o sin saldo."
+          }
+        },
+        "security": [
+          {
+            "client-token": []
+          }
+        ],
+        "summary": "Pedir la cuenta: avisa al mesero; solo cuentas abiertas con saldo.",
+        "tags": [
+          "Cuentas del cliente"
+        ]
+      }
+    },
+    "/api/v1/admin/visits/{visitId}/orders": {
+      "post": {
+        "operationId": "AdminVisitOrdersController_create",
+        "parameters": [
+          {
+            "name": "visitId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffCreateOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Participante fuera de la visita."
+          },
+          "409": {
+            "description": "Participante no aprobado, producto inactivo o sin stock."
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Tomar un pedido para un cliente aprobado de la mesa; admite productos ocultos del menú (orders.edit).",
+        "tags": [
+          "Pedidos administrativos"
+        ]
+      }
     }
   },
   "schemas": {
@@ -10448,13 +11146,16 @@
     "IssuedTableQrDto": {
       "type": "object",
       "properties": {
-        "visitId": {
+        "tableId": {
           "type": "string",
           "format": "uuid"
         },
+        "tableCode": {
+          "type": "string"
+        },
         "qrToken": {
           "type": "string",
-          "description": "Secreto de un solo retorno; al emitir otro se invalida el anterior."
+          "description": "Secreto permanente de la mesa para imprimir en el QR. Se entrega una sola vez; generar otro invalida el anterior."
         },
         "qrVersion": {
           "type": "number",
@@ -10462,7 +11163,8 @@
         }
       },
       "required": [
-        "visitId",
+        "tableId",
+        "tableCode",
         "qrToken",
         "qrVersion"
       ]
@@ -10547,51 +11249,6 @@
         "qrToken"
       ]
     },
-    "ResolvedTableQrDto": {
-      "type": "object",
-      "properties": {
-        "visitId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "tableCode": {
-          "type": "string"
-        },
-        "qrVersion": {
-          "type": "number",
-          "minimum": 1
-        }
-      },
-      "required": [
-        "visitId",
-        "tableId",
-        "tableCode",
-        "qrVersion"
-      ]
-    },
-    "RequestParticipationDto": {
-      "type": "object",
-      "properties": {
-        "qrToken": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "alias": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        }
-      },
-      "required": [
-        "qrToken",
-        "alias"
-      ]
-    },
     "ConsumptionAccountDto": {
       "type": "object",
       "properties": {
@@ -10662,6 +11319,19 @@
           "type": "number",
           "nullable": true
         },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
+        },
+        "tableCode": {
+          "type": "string",
+          "example": "M05",
+          "description": "Código de la mesa de la visita."
+        },
         "requestedAt": {
           "format": "date-time",
           "type": "string"
@@ -10697,6 +11367,8 @@
         "alias",
         "status",
         "requestedQrVersion",
+        "accessMethod",
+        "tableCode",
         "requestedAt",
         "approvedAt",
         "finishedAt",
@@ -10756,6 +11428,14 @@
             "closed"
           ]
         },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "staff",
+            "client"
+          ],
+          "description": "client: la abrió la primera solicitud de ingreso de un cliente; no tiene responsable del personal."
+        },
         "openedAt": {
           "format": "date-time",
           "type": "string"
@@ -10767,7 +11447,8 @@
         },
         "openedBy": {
           "type": "string",
-          "format": "uuid"
+          "format": "uuid",
+          "nullable": true
         },
         "closedBy": {
           "type": "string",
@@ -10780,6 +11461,7 @@
         "tableId",
         "operatingDayId",
         "status",
+        "origin",
         "openedAt",
         "closedAt",
         "openedBy",
@@ -10995,6 +11677,9 @@
           "type": "string",
           "format": "uuid"
         },
+        "productName": {
+          "type": "string"
+        },
         "quantity": {
           "type": "number"
         },
@@ -11015,6 +11700,7 @@
       "required": [
         "id",
         "productId",
+        "productName",
         "quantity",
         "unitPriceCents",
         "subtotalCents",
@@ -11117,6 +11803,10 @@
             "USD"
           ]
         },
+        "createdByStaff": {
+          "type": "boolean",
+          "description": "Pedido tomado por el personal para el cliente."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11142,6 +11832,7 @@
         "notes",
         "totalCents",
         "currency",
+        "createdByStaff",
         "items"
       ]
     },
@@ -11350,6 +12041,10 @@
             "USD"
           ]
         },
+        "createdByStaff": {
+          "type": "boolean",
+          "description": "Pedido tomado por el personal para el cliente."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11381,6 +12076,7 @@
         "notes",
         "totalCents",
         "currency",
+        "createdByStaff",
         "items",
         "history"
       ]
@@ -11516,6 +12212,12 @@
           "nullable": true,
           "format": "date-time"
         },
+        "billRequestedAt": {
+          "type": "string",
+          "nullable": true,
+          "format": "date-time",
+          "description": "Momento en que el cliente pidió la cuenta."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -11565,6 +12267,7 @@
         "status",
         "createdAt",
         "closedAt",
+        "billRequestedAt",
         "items",
         "totalCents",
         "paidCents",
@@ -12808,7 +13511,9 @@
           "maxLength": 200
         }
       },
-      "required": ["expoPushToken"]
+      "required": [
+        "expoPushToken"
+      ]
     },
     "DeliveryRequestDto": {
       "type": "object",
@@ -13337,6 +14042,954 @@
       "required": [
         "token",
         "newPassword"
+      ]
+    },
+    "ClientTableDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ],
+          "description": "occupied: la mesa tiene una visita abierta; al unirse, la solicitud se suma a esa visita."
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status"
+      ]
+    },
+    "ClientTablesDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ClientTableDto"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "JoinTableDto": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tableId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Mesa elegida de la lista, sin QR. La solicitud queda marcada como manual y el personal confirma la presencia."
+        },
+        "qrToken": {
+          "type": "string",
+          "description": "Token del QR permanente escaneado en la mesa.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "alias"
+      ]
+    },
+    "JoinedTableDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "visitId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "clientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "cancelled",
+            "finished"
+          ]
+        },
+        "requestedQrVersion": {
+          "type": "number",
+          "nullable": true
+        },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitada sin QR; el personal debe confirmar que la persona está en la mesa."
+        },
+        "tableCode": {
+          "type": "string",
+          "example": "M05",
+          "description": "Código de la mesa de la visita."
+        },
+        "requestedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "rejectionReason": {
+          "type": "string",
+          "nullable": true
+        },
+        "account": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ConsumptionAccountDto"
+            }
+          ]
+        },
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id",
+        "visitId",
+        "clientId",
+        "alias",
+        "status",
+        "requestedQrVersion",
+        "accessMethod",
+        "tableCode",
+        "requestedAt",
+        "approvedAt",
+        "finishedAt",
+        "rejectionReason",
+        "account",
+        "tableId"
+      ]
+    },
+    "FinanceTopProductDto": {
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "revenueCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "productId",
+        "name",
+        "quantity",
+        "revenueCents"
+      ]
+    },
+    "ExpensePageDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ExpenseResponseDto"
+          }
+        },
+        "total": {
+          "type": "number"
+        },
+        "page": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "limit"
+      ]
+    },
+    "ExpenseVoidDto": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "FinanceSummaryDto": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "groupBy": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD"
+          ]
+        },
+        "totals": {
+          "$ref": "#/components/schemas/FinanceTotalsDto"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceSeriesPointDto"
+          }
+        },
+        "expensesByCategory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceCategoryAmountDto"
+          }
+        },
+        "topProducts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FinanceTopProductDto"
+          }
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "groupBy",
+        "currency",
+        "totals",
+        "series",
+        "expensesByCategory",
+        "topProducts"
+      ]
+    },
+    "ExpenseActorDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "FinanceCategoryAmountDto": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "category",
+        "amountCents"
+      ]
+    },
+    "ExpenseCreateDto": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Importe en centavos de USD."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "example": "2026-03-02",
+          "description": "Fecha operativa del gasto; no puede ser futura."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "category",
+        "amountCents",
+        "date"
+      ]
+    },
+    "ExpenseResponseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "insumos",
+            "sueldos",
+            "servicios",
+            "arriendo",
+            "mantenimiento",
+            "otros"
+          ]
+        },
+        "amountCents": {
+          "type": "number",
+          "description": "Importe en centavos de USD."
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "description": {
+          "type": "string",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "voided"
+          ]
+        },
+        "recordedBy": {
+          "$ref": "#/components/schemas/ExpenseActorDto"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "voidedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "voidedBy": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ExpenseActorDto"
+            }
+          ]
+        },
+        "voidReason": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "amountCents",
+        "date",
+        "description",
+        "status",
+        "recordedBy",
+        "createdAt",
+        "voidedAt",
+        "voidedBy",
+        "voidReason"
+      ]
+    },
+    "FinanceSeriesPointDto": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "format": "date",
+          "description": "Primer día del periodo (lunes para semanas)."
+        },
+        "incomeCents": {
+          "type": "number"
+        },
+        "expensesCents": {
+          "type": "number"
+        },
+        "netCents": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "period",
+        "incomeCents",
+        "expensesCents",
+        "netCents"
+      ]
+    },
+    "FinanceTotalsDto": {
+      "type": "object",
+      "properties": {
+        "incomeCents": {
+          "type": "number",
+          "description": "Pagos confirmados (efectivo y transferencia) menos devoluciones ejecutadas, en centavos."
+        },
+        "cashIncomeCents": {
+          "type": "number",
+          "description": "Pagos confirmados en efectivo, en centavos."
+        },
+        "transferIncomeCents": {
+          "type": "number",
+          "description": "Transferencias confirmadas, en centavos."
+        },
+        "refundsCents": {
+          "type": "number",
+          "description": "Devoluciones ejecutadas, en centavos."
+        },
+        "expensesCents": {
+          "type": "number",
+          "description": "Gastos no anulados, en centavos."
+        },
+        "netCents": {
+          "type": "number",
+          "description": "Ingresos menos gastos, en centavos."
+        },
+        "ordersCount": {
+          "type": "number",
+          "description": "Pedidos entregados de las jornadas del rango."
+        }
+      },
+      "required": [
+        "incomeCents",
+        "cashIncomeCents",
+        "transferIncomeCents",
+        "refundsCents",
+        "expensesCents",
+        "netCents",
+        "ordersCount"
+      ]
+    },
+    "StaffCreateOrderDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderItemDto"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Participante aprobado de la visita que recibe el pedido."
+        }
+      },
+      "required": [
+        "items",
+        "participantId"
+      ]
+    },
+    "FloorCancellationRequestDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "orderId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "reason",
+        "requestedAt"
+      ]
+    },
+    "FloorParticipantDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "finished"
+          ]
+        },
+        "accessMethod": {
+          "type": "string",
+          "enum": [
+            "qr",
+            "manual"
+          ],
+          "description": "manual: solicitó sin escanear el QR (\"Sin QR\")."
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "alias",
+        "status",
+        "accessMethod",
+        "requestedAt"
+      ]
+    },
+    "FloorPendingTransferDto": {
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "accountId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amountCents": {
+          "type": "number"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paymentId",
+        "accountId",
+        "amountCents",
+        "submittedAt"
+      ]
+    },
+    "FloorAccountDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "totalCents": {
+          "type": "number"
+        },
+        "paidCents": {
+          "type": "number"
+        },
+        "pendingCents": {
+          "type": "number"
+        },
+        "billRequestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "participantId",
+        "alias",
+        "totalCents",
+        "paidCents",
+        "pendingCents",
+        "billRequestedAt",
+        "status"
+      ]
+    },
+    "FloorAttentionDto": {
+      "type": "object",
+      "properties": {
+        "pendingParticipants": {
+          "type": "number",
+          "description": "Solicitudes de ingreso por aprobar."
+        },
+        "pendingOrders": {
+          "type": "number",
+          "description": "Pedidos del cliente en estado submitted (recibidos); los tomados por el personal no cuentan."
+        },
+        "billRequested": {
+          "type": "boolean",
+          "description": "Alguna cuenta abierta pidió el cobro y debe."
+        }
+      },
+      "required": [
+        "pendingParticipants",
+        "pendingOrders",
+        "billRequested"
+      ]
+    },
+    "FloorVisitDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "openedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorParticipantDto"
+          }
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorOrderDto"
+          }
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorAccountDto"
+          }
+        },
+        "pendingTransfers": {
+          "description": "Transferencias por verificar de las cuentas de la visita.",
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorPendingTransferDto"
+          }
+        },
+        "cancellationRequests": {
+          "description": "Solicitudes de cancelación del cliente pendientes de decisión.",
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorCancellationRequestDto"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "openedAt",
+        "participants",
+        "orders",
+        "accounts",
+        "pendingTransfers",
+        "cancellationRequests"
+      ]
+    },
+    "FloorOrderDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "participantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "preparing",
+            "ready",
+            "delivered",
+            "cancelled"
+          ]
+        },
+        "version": {
+          "type": "number",
+          "description": "Versión vigente; se envía como expectedVersion."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "notes": {
+          "type": "string",
+          "nullable": true
+        },
+        "totalCents": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD"
+          ]
+        },
+        "createdByStaff": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorOrderItemDto"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "participantId",
+        "alias",
+        "status",
+        "version",
+        "submittedAt",
+        "notes",
+        "totalCents",
+        "currency",
+        "createdByStaff",
+        "items"
+      ]
+    },
+    "FloorDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FloorTableDto"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "FloorTableDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ]
+        },
+        "needsAttention": {
+          "type": "boolean"
+        },
+        "attention": {
+          "$ref": "#/components/schemas/FloorAttentionDto"
+        },
+        "visitId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true
+        },
+        "openedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "totalCents": {
+          "type": "number",
+          "description": "Consumo total de la visita en centavos."
+        },
+        "pendingCents": {
+          "type": "number",
+          "description": "Saldo pendiente de la visita en centavos."
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status",
+        "needsAttention",
+        "attention",
+        "visitId",
+        "openedAt",
+        "totalCents",
+        "pendingCents"
+      ]
+    },
+    "TableDetailDto": {
+      "type": "object",
+      "properties": {
+        "tableId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tableCode": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "free",
+            "occupied"
+          ]
+        },
+        "visit": {
+          "nullable": true,
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FloorVisitDto"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tableId",
+        "tableCode",
+        "status",
+        "visit"
+      ]
+    },
+    "FloorOrderItemDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "productName": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unitPriceCents": {
+          "type": "number"
+        },
+        "subtotalCents": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "productId",
+        "productName",
+        "quantity",
+        "unitPriceCents",
+        "subtotalCents",
+        "notes"
       ]
     }
   }

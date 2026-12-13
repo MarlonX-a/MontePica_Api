@@ -197,7 +197,7 @@ Las escrituras solo se aceptan en la jornada abierta correspondiente a la fecha 
 
 ## Etapa 5A: sesiones invitadas y acceso seguro por QR
 
-Esta entrega permite identificar al cliente y resolver el QR de una visita. La Etapa 5B añade las solicitudes, aprobaciones y cuentas de participantes descritas más adelante.
+Esta entrega permite identificar al cliente y resolver el QR permanente de una mesa. La Etapa 5B añade las solicitudes, aprobaciones y cuentas de participantes descritas más adelante.
 
 Usa las migraciones existentes cuando vayas a habilitar esta etapa en tu entorno. No se ejecutan al arrancar y `synchronize` permanece desactivado. Las credenciales del `.env` deben apuntar a la base que quieras usar.
 
@@ -207,25 +207,26 @@ Usa las migraciones existentes cuando vayas a habilitar esta etapa en tu entorno
 | `DELETE /api/v1/guest-sessions/current`    | Bearer `guest_` vigente                  | `204`; revoca la sesión invitada                                      |
 | `GET /api/v1/admin/tables?page=1&limit=20` | JWT, `tables.read`                       | Lista paginada de mesas                                               |
 | `POST /api/v1/admin/tables`                | JWT, `tables.manage`                     | Crea mesa con `{ "code": "M01" }`                                     |
-| `POST /api/v1/admin/tables/:id/visits`     | JWT, `visits.manage`                     | `201`, `{ id, status, openedAt }`; invalida QR anterior               |
-| `POST /api/v1/admin/visits/:id/qr`         | JWT, `visits.manage`                     | `201`, `{ visitId, qrToken, qrVersion }`                              |
-| `POST /api/v1/table-access/resolve`        | JWT de cliente o Bearer `guest_`         | `200`, `{ visitId, tableId, tableCode, qrVersion }`                   |
+| `POST /api/v1/admin/tables/:id/visits`     | JWT, `visits.manage`                     | `201`, `{ id, status, openedAt }`; no cambia el QR de la mesa         |
+| `POST /api/v1/admin/tables/:id/qr`         | JWT, `tables.manage`                     | `201`, `{ tableId, tableCode, qrToken, qrVersion }`                   |
+| `GET /api/v1/table-access/tables`          | JWT de cliente o Bearer `guest_`         | `200`, `{ items: [{ tableId, tableCode, status }] }`                  |
+| `POST /api/v1/table-access/resolve`        | JWT de cliente o Bearer `guest_`         | `200`, `{ tableId, tableCode, status }`                               |
 
-El trabajador puede listar mesas, abrir visitas y emitir QR. El administrador también puede crear mesas. El cliente registrado y el invitado resuelven el QR; el personal no puede usar esa ruta como cliente (`403`). Los invitados no pueden acceder a administración (`401`).
+Cada mesa tiene un QR impreso que no cambia entre visitas. El administrador lo genera y lo regenera solo si necesita invalidarlo; el trabajador puede listar mesas y abrir visitas. `status` vale `occupied` cuando la mesa tiene una visita abierta por el personal o con al menos un participante aprobado, y `free` en los demás casos. La lista de mesas para clientes no expone visitas ni datos del QR y queda vacía sin jornada abierta en la fecha operativa actual. El cliente registrado y el invitado resuelven el QR; el personal no puede usar esa ruta como cliente (`403`). Los invitados no pueden acceder a administración (`401`).
 
 Recorrido desde Swagger:
 
 1. Inicia sesión como administrador y configura `access-token` en **Authorize** con su JWT.
 2. Abre la jornada con `POST /api/v1/admin/operations/days/open`. Se usa la fecha actual en la zona horaria operativa; no se exige abrir caja.
-3. Crea una mesa, abre su visita y emite el QR mediante las rutas administrativas de la tabla anterior. Guarda `qrToken`: se entrega una sola vez.
+3. Crea una mesa y genera su QR con `POST /api/v1/admin/tables/:id/qr`. Guarda `qrToken` para imprimirlo: se entrega una sola vez y solo se guarda su hash.
 4. Crea un invitado con `POST /api/v1/guest-sessions` y `{ "name": "Invitado de prueba", "phone": "0987654321" }`. El teléfono es opcional. El nombre se recorta y admite de 1 a 160 caracteres; el teléfono, hasta 20. No se aceptan campos adicionales.
 5. Configura `client-token` en **Authorize** con el token `guest_` recibido. También puedes usar el JWT de un cliente registrado en este esquema.
-6. Envía `{ "qrToken": "<token-del-QR>" }` a `POST /api/v1/table-access/resolve` para consultar la visita y mesa.
+6. Envía `{ "qrToken": "<token-del-QR>" }` a `POST /api/v1/table-access/resolve` para consultar la mesa y si está libre u ocupada.
 7. Revoca al invitado con `DELETE /api/v1/guest-sessions/current`. Las llamadas posteriores con ese token responderán `401`.
 
-Las sesiones invitadas duran 24 horas, sin renovación, y sus tokens se almacenan exclusivamente como hash. Las sesiones desconocidas, vencidas o revocadas responden `401`. Un QR desconocido, renovado o de una visita anterior responde `404`; una visita cuya mesa está inactiva o cuya jornada está cerrada o fuera de la fecha actual responde `409`. Los UUID, cuerpos y parámetros inválidos responden `400`. La emisión requiere las mismas condiciones operativas.
+Las sesiones invitadas duran 24 horas, sin renovación, y sus tokens se almacenan exclusivamente como hash. Las sesiones desconocidas, vencidas o revocadas responden `401`. Un QR desconocido o reemplazado responde `404`; una mesa inactiva o sin jornada abierta en la fecha actual responde `409`. Los UUID, cuerpos y parámetros inválidos responden `400`. Generar el QR no depende de la jornada.
 
-Renovar el QR incrementa su versión y cancela las solicitudes pendientes, conservando los participantes aprobados. Apertura, emisión, cancelación de pendientes y auditoría se coordinan mediante transacciones y los bloqueos de operaciones existentes. Si falla la auditoría, se revierte la modificación. No se guardan tokens ni hashes en auditoría; el logger de consultas omite valores de parámetros incluso con `DB_LOGGING=true`.
+Regenerar el QR incrementa su versión y cancela las solicitudes pendientes hechas con el QR anterior, conservando las manuales y los participantes aprobados. Abrir o cerrar visitas no cambia el QR. Apertura, emisión, cancelación de pendientes y auditoría se coordinan mediante transacciones y los bloqueos de operaciones existentes. Si falla la auditoría, se revierte la modificación. No se guardan tokens ni hashes en auditoría; el logger de consultas omite valores de parámetros incluso con `DB_LOGGING=true`.
 
 La suite PostgreSQL es opcional y crea una base temporal `mp_qr_test_<uuid>` usando el servidor y las credenciales de `.env` contra la base administrativa `postgres`. Requiere permiso `CREATEDB`, ejecuta y revierte migraciones solo en esa base temporal, prueba el flujo HTTP y elimina la base al finalizar. No utiliza `DB_NAME` para sus pruebas ni aplica migraciones a `MontePica`.
 
@@ -237,27 +238,27 @@ Remove-Item Env:RUN_POSTGRES_E2E
 
 ## Etapa 5B: participantes y cierre de visitas
 
-Un cliente registrado o invitado solicita acceso a una visita con su QR. El personal aprueba la solicitud y la API crea su cuenta individual local. El cliente consulta únicamente sus propias participaciones y su cuenta; el personal consulta los participantes de una visita.
+Un cliente registrado o invitado solicita acceso a una mesa con su QR o eligiéndola de la lista. Si la mesa está libre, la solicitud abre su visita; si está ocupada, se suma a la visita actual. El personal aprueba la solicitud y la API crea su cuenta individual local. El cliente consulta únicamente sus propias participaciones y su cuenta; el personal consulta los participantes de una visita.
 
-| Endpoint                                                          | Acceso                | Uso                                                                       |
-| ----------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------- |
-| `POST /api/v1/visits/:id/participants`                            | Cliente o invitado    | Solicitar ingreso con `{ "qrToken": "<token>", "alias": "María" }`        |
-| `GET /api/v1/me/participants` y `GET /api/v1/me/participants/:id` | Cliente o invitado    | Listar y consultar participaciones propias y su cuenta                    |
-| `POST /api/v1/me/participants/:id/leave`                          | Cliente o invitado    | Cancelar solicitud pendiente o finalizar participación y cerrar la cuenta |
-| `GET /api/v1/admin/visits` y `GET /api/v1/admin/visits/:id`       | `visits.read`         | Consultar visitas actuales e históricas                                   |
-| `GET /api/v1/admin/visits/:id/participants`                       | `participants.manage` | Consultar participantes de una visita                                     |
-| `POST /api/v1/admin/participants/:id/approve`                     | `participants.manage` | Aprobar solicitud y crear cuenta                                          |
-| `POST /api/v1/admin/participants/:id/reject`                      | `participants.manage` | Rechazar solicitud con `{ "reason": "Motivo" }`                           |
-| `POST /api/v1/admin/participants/:id/finish`                      | `participants.manage` | Finalizar participación aprobada y cerrar su cuenta                       |
-| `POST /api/v1/admin/visits/:id/close`                             | `visits.manage`       | Cerrar visita, participantes y cuentas                                    |
-| `GET /api/v1/admin/tables/:id`                                    | `tables.read`         | Consultar una mesa y su visita abierta                                    |
-| `PATCH /api/v1/admin/tables/:id`                                  | `tables.manage`       | Actualizar `{ "code": "M01", "active": true }`                            |
+| Endpoint                                                          | Acceso                | Uso                                                                            |
+| ----------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------ |
+| `POST /api/v1/table-access/join`                                  | Cliente o invitado    | Solicitar ingreso con `{ "alias": "María", "qrToken": "<token>" }` o `tableId` |
+| `GET /api/v1/me/participants` y `GET /api/v1/me/participants/:id` | Cliente o invitado    | Listar y consultar participaciones propias y su cuenta                         |
+| `POST /api/v1/me/participants/:id/leave`                          | Cliente o invitado    | Cancelar solicitud pendiente o finalizar participación y cerrar la cuenta      |
+| `GET /api/v1/admin/visits` y `GET /api/v1/admin/visits/:id`       | `visits.read`         | Consultar visitas actuales e históricas                                        |
+| `GET /api/v1/admin/visits/:id/participants`                       | `participants.manage` | Consultar participantes de una visita                                          |
+| `POST /api/v1/admin/participants/:id/approve`                     | `participants.manage` | Aprobar solicitud y crear cuenta                                               |
+| `POST /api/v1/admin/participants/:id/reject`                      | `participants.manage` | Rechazar solicitud con `{ "reason": "Motivo" }`                                |
+| `POST /api/v1/admin/participants/:id/finish`                      | `participants.manage` | Finalizar participación aprobada y cerrar su cuenta                            |
+| `POST /api/v1/admin/visits/:id/close`                             | `visits.manage`       | Cerrar visita, participantes y cuentas                                         |
+| `GET /api/v1/admin/tables/:id`                                    | `tables.read`         | Consultar una mesa y su visita abierta                                         |
+| `PATCH /api/v1/admin/tables/:id`                                  | `tables.manage`       | Actualizar `{ "code": "M01", "active": true }`                                 |
 
 Las listas devuelven `{ items, total, page, limit }`, con página 1 y límite 20 por defecto, máximo 100. Visitas admite `tableId`, `operatingDayId` y `status`; participantes admite `status` (`pending`, `approved`, `rejected`, `cancelled`, `finished`). Las solicitudes, transiciones y cierre de visita requieren `Idempotency-Key` de 1 a 128 caracteres. Repetirla con los mismos datos devuelve la respuesta original; reutilizarla con otros datos devuelve `409`.
 
-Para probar desde Swagger, abre la jornada y visita y emite el QR como se indica en la Etapa 5A. Con el JWT de un cliente registrado o el token invitado en `client-token`, solicita ingreso con el QR y guarda el `id` de la participación. Con el JWT de administrador o trabajador en `access-token`, aprueba ese `id` y consulta la cuenta creada. De nuevo con `client-token`, consulta `/me/participants` y finaliza con `/leave`; el personal también puede finalizar o cerrar toda la visita.
+Para probar desde Swagger, abre la jornada y genera el QR de la mesa como se indica en la Etapa 5A. Con el JWT de un cliente registrado o el token invitado en `client-token`, solicita ingreso con el QR y guarda el `id` y el `visitId` de la participación; los pedidos usan ese `visitId`. Con el JWT de administrador o trabajador en `access-token`, aprueba ese `id` y consulta la cuenta creada. De nuevo con `client-token`, consulta `/me/participants` y finaliza con `/leave`; el personal también puede finalizar o cerrar toda la visita.
 
-Crear y aprobar solicitudes exige mesa activa y jornada abierta de la fecha operativa actual. La sesión invitada que originó una solicitud debe seguir vigente al aprobarla. Renovar el QR cancela las solicitudes pendientes. Salida, finalización y cierre también se permiten en visitas de fechas anteriores. Los estados finales conservan su historial y no se reabren en la misma visita. El trabajador puede consultar y operar visitas y participantes; solo el administrador puede editar mesas.
+`join` requiere `Idempotency-Key` y exactamente uno de `qrToken` o `tableId` (`400` si faltan ambos o llegan los dos). Las solicitudes sin QR quedan con `accessMethod: manual` para que el personal confirme la presencia. Un cliente con una solicitud pendiente o una participación aprobada no puede pedir otra mesa (`409`); primero debe salir o cancelar. Cada cliente puede intentar unirse hasta 10 veces por minuto (`429`). Para los clientes, una mesa cuya visita abrió un cliente sigue libre mientras nadie esté aprobado; otro cliente que la elija se suma a esa misma visita. Crear y aprobar solicitudes exige mesa activa y jornada abierta de la fecha operativa actual. La sesión invitada que originó una solicitud debe seguir vigente al aprobarla. Regenerar el QR cancela las solicitudes pendientes hechas con el QR anterior. Si se rechaza, cancela o invalida la última solicitud de una visita abierta por un cliente y esa visita nunca tuvo cuentas, la visita se cierra y la mesa vuelve a estar libre; las visitas abiertas por el personal solo se cierran manualmente. Salida, finalización y cierre también se permiten en visitas de fechas anteriores. Los estados finales conservan su historial y no se reabren en la misma visita. El trabajador puede consultar y operar visitas y participantes; solo el administrador puede editar mesas.
 
 Las cuentas están vacías hasta implementar pedidos. La identidad del cliente procede del token, no de campos de la solicitud. Las operaciones, sus eventos de auditoría y sus respuestas idempotentes se guardan en una transacción; el QR no se guarda en texto en auditoría ni idempotencia. No se añade una migración en esta entrega: utiliza las tablas de la migración `1793600000000-CreateTableVisits`.
 
@@ -504,7 +505,7 @@ Consulta jornadas actuales e históricas con `GET /api/v1/admin/operating-days`.
 
 Antes del cierre, `GET /api/v1/admin/operations/days/{id}/closing-preview?page=1&limit=20` devuelve los pendientes que bloquean, sus motivos e identificadores, las limpiezas automáticas previstas y las devoluciones autorizadas todavía pendientes. Resuelve pedidos sin entregar, consumo sin liquidar, liquidaciones pendientes, transferencias en revisión y solicitudes de cancelación pendientes. Una caja debe estar cerrada y conciliada si existe; una jornada sin caja puede cerrarse.
 
-Solo el administrador puede cerrar con `POST /api/v1/admin/operations/days/{id}/close`, `Idempotency-Key` y cuerpo `{ "notes": "Cierre revisado" }` (las observaciones son opcionales, hasta 500 caracteres). En una transacción la API libera canjes pendientes, cancela solicitudes de participación pendientes, finaliza las aprobadas, cierra visitas e invalida sus QR, cancela coberturas sin pedido y guarda un resumen inmutable. Las devoluciones autorizadas pendientes se muestran como información y se pueden ejecutar después; no cambian retroactivamente el cierre. Consulta el registro con `GET /api/v1/admin/operations/days/{id}/closure`.
+Solo el administrador puede cerrar con `POST /api/v1/admin/operations/days/{id}/close`, `Idempotency-Key` y cuerpo `{ "notes": "Cierre revisado" }` (las observaciones son opcionales, hasta 500 caracteres). En una transacción la API libera canjes pendientes, cancela solicitudes de participación pendientes, finaliza las aprobadas, cierra visitas sin cambiar el QR de las mesas, cancela coberturas sin pedido y guarda un resumen inmutable. Las devoluciones autorizadas pendientes se muestran como información y se pueden ejecutar después; no cambian retroactivamente el cierre. Consulta el registro con `GET /api/v1/admin/operations/days/{id}/closure`.
 
 La apertura normal (`POST /api/v1/admin/operations/days/open`) queda bloqueada si hay jornadas anteriores abiertas. Si deben cobrarse cuentas antiguas, un administrador con `operations.openWithPendingDays` puede abrir la fecha actual con `POST /api/v1/admin/operations/days/open-with-pending-days`, `Idempotency-Key` y `{ "reason": "Recuperación de cuentas pendientes" }`. La excepción guarda el motivo y los identificadores de jornadas pendientes, sin cerrarlas ni modificarlas. Abre luego la caja actual y resuelve las cuentas antiguas con los flujos existentes. Los cierres no se pueden modificar ni reabrir. La migración `OperatingDayClosures1795000000000` es reversible únicamente antes de guardar cierres o aperturas excepcionales.
 
@@ -522,10 +523,11 @@ Cada área tiene un módulo propietario, controladores separados por acceso, ser
 | `accounts`, `settlements`, `payments`, `transfers` | Consumo, liquidaciones, cobros y comprobantes privados.                                         |
 | `cancellations`, `refunds`                         | Solicitudes y decisiones de cancelación; ejecución de devoluciones.                             |
 | `points`, `rewards`, `redemptions`                 | Acumulaciones, catálogo de recompensas, reservas, decisiones y vencimiento de canjes.           |
+| `finance`                                          | Gastos del negocio y resumen de ingresos, gastos y ganancia.                                    |
 
 Los servicios usan `@InjectRepository`, `Repository<Entity>` y QueryBuilder. Las lecturas independientes utilizan los repositorios inyectados. Dentro de una transacción, las consultas y escrituras utilizan `manager.getRepository(Entity)` y los QueryBuilder del mismo `EntityManager`. Las expresiones de filtros, agregaciones y subconsultas permanecen parametrizadas. No existen repositorios propios ni un registro global `PersistenceModule`.
 
-`src/database/entities.ts` contiene el registro explícito de las 51 entidades que comparten API, migraciones y comandos. Los mapeos conservan nombres físicos, relaciones, restricciones e índices del esquema migrado. Los valores `bigint` se mantienen como cadenas o enteros grandes hasta validar su rango; las respuestas usan proyecciones explícitas, sin exponer entidades completas ni secretos. La reorganización no requiere migraciones y mantiene `synchronize: false`.
+`src/database/entities.ts` contiene el registro explícito de las 52 entidades que comparten API, migraciones y comandos. Los mapeos conservan nombres físicos, relaciones, restricciones e índices del esquema migrado. Los valores `bigint` se mantienen como cadenas o enteros grandes hasta validar su rango; las respuestas usan proyecciones explícitas, sin exponer entidades completas ni secretos. La reorganización no requiere migraciones y mantiene `synchronize: false`.
 
 `OrdersService`, `OrdersEditingService`, `OrdersLifecycleService` y `OrdersQueryService` separan creación, edición, transiciones y consultas. `OperationsSettingsService`, `OperatingDaysService` y `OperatingDayClosureService` separan configuración, apertura y cierre. Las consultas de cuentas, las liquidaciones y las devoluciones tienen sus propios servicios y módulos. Recompensas y canjes también están separados.
 
@@ -548,6 +550,21 @@ npm run test:e2e
 ```
 
 La suite unitaria verifica reglas y límites de arquitectura: ausencia de repositorios propios, persistencia fuera de controladores y guards, proveedores con un único propietario y módulos sin ciclos. La suite E2E crea y elimina una base PostgreSQL temporal, simula S3, verifica migraciones y compara los mapeos TypeORM con el esquema migrado sin diferencias. Las credenciales deben permitir crear esa base temporal; `MontePica` no es el destino de las migraciones ni de los datos de prueba. No ejecutes un build que borre `dist` mientras esté activo el servidor en vigilancia.
+
+## Finanzas del administrador
+
+La migración `1795600000000-BusinessExpenses` crea la tabla `gasto` y los permisos `finance.read` y `finance.manage`, asignados solo al rol `admin`. Es reversible únicamente mientras no existan gastos. Un gasto no se edita ni se elimina: solo admite una anulación, protegida por un disparador.
+
+| Endpoint                                | Permiso          | Uso                                                                        |
+| --------------------------------------- | ---------------- | -------------------------------------------------------------------------- |
+| `POST /api/v1/admin/expenses`           | `finance.manage` | Registrar un gasto (requiere `Idempotency-Key`).                           |
+| `GET /api/v1/admin/expenses`            | `finance.read`   | Listar gastos con `from`, `to`, `category`, `page`, `limit`.               |
+| `POST /api/v1/admin/expenses/{id}/void` | `finance.manage` | Anular un gasto con `{ "reason": "Motivo" }` (requiere `Idempotency-Key`). |
+| `GET /api/v1/admin/finance/summary`     | `finance.read`   | Resumen con `from`, `to` y `groupBy` (`day`, `week`, `month`).             |
+
+El cuerpo de registro es `{ "category": "insumos", "amountCents": 1250, "date": "2026-03-02", "description": "Opcional" }`. Las categorías son `insumos`, `sueldos`, `servicios`, `arriendo`, `mantenimiento` y `otros`. El importe es un entero positivo en centavos de USD y la fecha no puede ser posterior a la fecha operativa actual. Las listas se ordenan por fecha descendente e incluyen los gastos anulados con `status: "voided"`.
+
+El resumen usa la zona horaria operativa (`America/Guayaquil` por defecto). Los ingresos son los pagos confirmados en efectivo (fecha de registro) y por transferencia (fecha de confirmación) menos las devoluciones ejecutadas (fecha de ejecución). Los gastos anulados no se suman y la ganancia es ingresos menos gastos. Las semanas empiezan el lunes y cada periodo se identifica con su primer día. `ordersCount` y los cinco productos más vendidos salen de los pedidos entregados de las jornadas del rango, con la versión vigente de cada pedido. El rango admite hasta 366 días.
 
 ## Avisos de cobertura a domicilio
 

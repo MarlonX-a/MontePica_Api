@@ -30,6 +30,12 @@ export class ConsumptionAccount {
   })
   cerrada_en!: Date | null;
   @Column({
+    name: 'cuenta_solicitada_en',
+    type: 'timestamp with time zone',
+    nullable: true,
+  })
+  cuenta_solicitada_en!: Date | null;
+  @Column({
     name: 'estado',
     type: 'character varying',
     nullable: false,

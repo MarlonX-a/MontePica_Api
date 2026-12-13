@@ -53,6 +53,10 @@ export class OrderResponseDto {
   totalCents: number;
   @ApiProperty({ enum: ['USD'] })
   currency: string;
+  @ApiProperty({
+    description: 'Pedido tomado por el personal para el cliente.',
+  })
+  createdByStaff: boolean;
   @ApiProperty({ type: [OrderDetailItemDto] })
   items: OrderDetailItemDto[];
 }

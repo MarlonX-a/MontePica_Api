@@ -4,7 +4,7 @@ import { type AuthenticatedRequestContext } from '../auth/auth.types.js';
 import { CurrentUserContext } from '../auth/current-user.decorator.js';
 import { ClientAccessGuard } from '../common/identity/client-access.guard.js';
 import { RegisteredClientGuard } from '../common/identity/registered-client.guard.js';
-import { DeliveryPushStore } from '../database/delivery-push.store.js';
+import { PushNotificationStore } from '../database/push-notification.store.js';
 import { PushDeviceDto } from './dto/push-device.dto.js';
 
 @ApiTags('Dispositivo push')
@@ -12,7 +12,7 @@ import { PushDeviceDto } from './dto/push-device.dto.js';
 @UseGuards(ClientAccessGuard, RegisteredClientGuard)
 @Controller('me/push-device')
 export class PushDeviceController {
-  constructor(private readonly store: DeliveryPushStore) {}
+  constructor(private readonly store: PushNotificationStore) {}
 
   @Put()
   @HttpCode(204)

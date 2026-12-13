@@ -25,6 +25,13 @@ export class AccountResponseDto {
   createdAt: string;
   @ApiProperty({ type: String, nullable: true, format: 'date-time' })
   closedAt: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'date-time',
+    description: 'Momento en que el cliente pidió la cuenta.',
+  })
+  billRequestedAt: string | null;
   @ApiProperty({ type: [ConsumptionLineDto] })
   items: ConsumptionLineDto[];
   @ApiProperty()

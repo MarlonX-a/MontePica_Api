@@ -100,6 +100,13 @@ export class Order {
     nullable: true,
   })
   editable_hasta!: Date | null;
+  @Column({
+    name: 'creado_por_personal',
+    type: 'boolean',
+    nullable: false,
+    default: false,
+  })
+  creado_por_personal!: boolean;
   @ManyToOne(() => OperatingDay, {
     nullable: false,
     onDelete: 'NO ACTION',

@@ -19,6 +19,10 @@ import { AuthorizationService } from '../common/identity/authorization.service.j
 import { type ClientIdentity } from '../common/identity/client-access.guard.js';
 import { OperationalContextService } from '../common/transactions/operational-context.service.js';
 import { DeliveryDetails } from '../delivery/entities/delivery-details.entity.js';
+import {
+  type OrderNoticeStatus,
+  PushNotificationsService,
+} from '../notifications/push-notifications.service.js';
 import { OperatingDay } from '../operations/entities/operating-day.entity.js';
 import { ParticipantsService } from '../participants/participants.service.js';
 import { Payment } from '../payments/entities/payment.entity.js';
@@ -69,6 +73,7 @@ export class OrdersLifecycleService {
     private readonly authorization: AuthorizationService,
     private readonly inventoryOperations: OrderInventoryService,
     private readonly accountLifecycle: AccountLifecycleService,
+    private readonly notifications: PushNotificationsService,
   ) {}
 
   async transition(
@@ -161,6 +166,13 @@ export class OrdersLifecycleService {
             id,
             status: target[action],
           });
+          // A client cancelling their own order already knows; staff changes are notified.
+          if (action !== 'cancel' || !client)
+            await this.notifications.orderStatusChanged(
+              m,
+              id,
+              target[action] as OrderNoticeStatus,
+            );
           if (action === 'cancel' && order.origen === 'reward')
             await this.rewards.refundForOrder(m, id, actor);
           await this.completeDeliveryTransition(m, {

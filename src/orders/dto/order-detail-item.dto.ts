@@ -6,6 +6,8 @@ export class OrderDetailItemDto {
   @ApiProperty({ format: 'uuid' })
   productId: string;
   @ApiProperty()
+  productName: string;
+  @ApiProperty()
   quantity: number;
   @ApiProperty()
   unitPriceCents: number;

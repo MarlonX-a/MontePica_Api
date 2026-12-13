@@ -6,6 +6,7 @@ import { IdempotencyModule } from '../common/idempotency/idempotency.module.js';
 import { ClientIdentityModule } from '../common/identity/client-identity.module.js';
 import { IdentityModule } from '../common/identity/identity.module.js';
 import { TransactionsModule } from '../common/transactions/transactions.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { ParticipantsModule } from '../participants/participants.module.js';
 import { AdminDeliveryController } from './admin-delivery.controller.js';
@@ -16,7 +17,6 @@ import { DeliveryPublicController } from './delivery-public.controller.js';
 import { DeliveryService } from './delivery.service.js';
 import { DeliveryPushStore } from '../database/delivery-push.store.js';
 import { DeliveryPushWorker } from './delivery-push.worker.js';
-import { ExpoPushGateway } from './expo-push.gateway.js';
 import { PushDeviceController } from './push-device.controller.js';
 import { DeliveryRequest } from './entities/delivery-request.entity.js';
 
@@ -31,6 +31,7 @@ import { DeliveryRequest } from './entities/delivery-request.entity.js';
     ParticipantsModule,
     AuditModule,
     IdentityModule,
+    NotificationsModule,
     TypeOrmModule.forFeature([DeliveryRequest]),
   ],
   controllers: [
@@ -39,7 +40,7 @@ import { DeliveryRequest } from './entities/delivery-request.entity.js';
     DeliveryPublicController,
     PushDeviceController,
   ],
-  providers: [DeliveryExpiryService, DeliveryService, DeliveryPushStore, DeliveryPushWorker, ExpoPushGateway],
+  providers: [DeliveryExpiryService, DeliveryService, DeliveryPushStore, DeliveryPushWorker],
   exports: [DeliveryExpiryService, DeliveryService],
 })
 export class DeliveryModule {}

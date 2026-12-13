@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ import {
   ApiBearerAuth,
   ApiHeader,
   ApiOkResponse,
+  ApiOperation,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { AuthAccessGuard } from '../auth/auth-access.guard.js';
@@ -24,7 +27,9 @@ import { PermissionsGuard } from '../auth/permissions.guard.js';
 import { AdminOrderQueryDto } from './dto/admin-order-query.dto.js';
 import { AdminOrderResponseDto } from './dto/admin-order-response.dto.js';
 import { CancelOrderDto } from './dto/cancel-order.dto.js';
+import { EditOrderDto } from './dto/edit-order.dto.js';
 import { OrderPageDto } from './dto/order-page.dto.js';
+import { OrderResponseDto } from './dto/order-response.dto.js';
 import { OrderTransitionDto } from './dto/order-transition.dto.js';
 import { OrdersEditingService } from './orders-editing.service.js';
 import { OrdersLifecycleService } from './orders-lifecycle.service.js';
@@ -68,6 +73,27 @@ export class AdminOrdersController {
   @ApiOkResponse({ description: 'Versiones e historial del pedido.' })
   history(@Param('id', ParseUUIDPipe) id: string) {
     return this.queries.history(id);
+  }
+
+  @Put(':id')
+  @RequirePermission('orders.edit')
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary:
+      'Editar un pedido local recibido, sin plazo del cliente (orders.edit).',
+  })
+  @ApiOkResponse({ type: OrderResponseDto })
+  @ApiResponse({
+    status: 409,
+    description: 'Pedido no recibido, versión distinta o sin inventario.',
+  })
+  edit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EditOrderDto,
+    @CurrentUserContext() user: AuthenticatedRequestContext,
+    @Headers('idempotency-key') key?: string,
+  ) {
+    return this.editing.editAsStaff(id, dto, user, key);
   }
 
   @Post(':id/start-preparation')

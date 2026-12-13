@@ -22,12 +22,25 @@ import { User } from '../../users/entities/user.entity.js';
   "((estado)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying])::text[]))",
 )
 @Check(
+  'ck_visita_mesa_origen_apertura',
+  "((((origen_apertura)::text = 'staff'::text) AND (abierta_por IS NOT NULL)) OR (((origen_apertura)::text = 'client'::text) AND (abierta_por IS NULL)))",
+)
+@Check(
   'ck_visita_mesa_fechas',
   "((((estado)::text = 'open'::text) AND (cerrada_en IS NULL)) OR (((estado)::text = 'closed'::text) AND (cerrada_en IS NOT NULL)))",
 )
 export class TableVisit {
-  @Column({ name: 'abierta_por', type: 'uuid', nullable: false })
-  abierta_por!: string;
+  // Null when a client request opened the visit; origen_apertura tells who opened it.
+  @Column({ name: 'abierta_por', type: 'uuid', nullable: true })
+  abierta_por!: string | null;
+  @Column({
+    name: 'origen_apertura',
+    type: 'character varying',
+    nullable: false,
+    length: 16,
+    default: () => "'staff'",
+  })
+  origen_apertura!: string;
   @PrimaryGeneratedColumn('uuid', {
     name: 'id_visita',
     primaryKeyConstraintName: 'pk_visita_mesa',
@@ -87,7 +100,7 @@ export class TableVisit {
   ])
   operatingDay?: Relation<OperatingDay>;
   @ManyToOne(() => User, {
-    nullable: false,
+    nullable: true,
     onDelete: 'RESTRICT',
     onUpdate: 'NO ACTION',
   })
